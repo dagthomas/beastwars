@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beastwars rig test</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #16120e; color: #eee; font: 13px system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #ui { position: fixed; left: 12px; top: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  #ui button { background: #2a221a; color: #ffc24a; border: 1px solid #6a5030; border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  #ui span { opacity: .75; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <button id="kill">Ragdoll them all</button>
+  <button id="slow">Slow motion</button>
+  <button id="shuffle">New beasts</button>
+  <span>Lanes: idle and turning, walk, run over stairs, strafe, backpedal, jump, crouch</span>
+</div>
+<script type="module">
+// Skeleton / IK / ragdoll test bench: one beast per lane doing one thing,
+// with stairs across every lane so the foot IK has something to climb.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { AnimalModel } from './render/models.js';
+import { loadBeastMeshes } from './render/beastmesh.js';
+if (new URLSearchParams(location.search).get('mesh') !== '0') await loadBeastMeshes(); // (the sculpted parts: before any beast is built; &mesh=0 without)
+import { Ragdolls } from './render/ragdoll.js';
+import { CollisionWorld } from '/shared/collision.js';
+import { randomAppearance, PRESETS } from '/shared/appearance.js';
+const PICK = new URLSearchParams(location.search).get('presets')?.split(',');
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.shadowMap.enabled = true;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1c1814);
+const cam = new THREE.PerspectiveCamera(40, 1, 1, 5000);
+cam.up.set(0, 0, 1);
+cam.position.set(-420, -520, 300);
+const controls = new OrbitControls(cam, canvas);
+controls.target.set(40, 0, 20);
+scene.add(new THREE.HemisphereLight(0xfff0dc, 0x3a2a20, 1.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(-200, -300, 500);
+sun.castShadow = true;
+Object.assign(sun.shadow.camera, { left: -500, right: 500, top: 500, bottom: -500, far: 2000 });
+sun.shadow.mapSize.set(2048, 2048);
+scene.add(sun);
+
+// floor and stairs (16 up every 20) as collision brushes and meshes
+function boxBrush(min, max) {
+  const planes = [
+    { normal: [1, 0, 0], dist: max[0] }, { normal: [-1, 0, 0], dist: -min[0] },
+    { normal: [0, 1, 0], dist: max[1] }, { normal: [0, -1, 0], dist: -min[1] },
+    { normal: [0, 0, 1], dist: max[2] }, { normal: [0, 0, -1], dist: -min[2] },
+  ];
+  const m = new THREE.Mesh(new THREE.BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]),
+    new THREE.MeshLambertMaterial({ color: 0x6a5e50 + (min[2] > 0 ? 0x101010 * ((min[2] / 16) % 2) : 0) }));
+  m.position.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+  m.receiveShadow = true;
+  scene.add(m);
+  return { planes, contents: 1, min, max };
+}
+const brushes = [boxBrush([-3000, -3000, -32], [3000, 3000, 0])];
+for (let i = 0; i < 4; i++) brushes.push(boxBrush([60 + 20 * i, -360, 16 * i], [180 - 20 * i + 80, 360, 16 * (i + 1)]));
+const world = new CollisionWorld(brushes);
+const groundZ = (x, y, top, bottom) => {
+  const tr = world.trace([x, y, top], [x, y, bottom]);
+  if (tr.startsolid) return NaN;
+  return tr.fraction < 1 ? tr.endpos[2] : null;
+};
+const floorAt = (x, y) => {
+  const tr = world.trace([x, y, 200], [x, y, -40], [-15, -15, 0], [15, 15, 0]);
+  return tr.endpos[2];
+};
+
+const ragdolls = new Ragdolls(scene, { world, mark() {}, blood() {} });
+
+const LANES = [
+  { kind: 'idle' }, { kind: 'walk', speed: 110 }, { kind: 'run', speed: 320 }, { kind: 'strafe', speed: 250 },
+  { kind: 'back', speed: 200 }, { kind: 'jump', speed: 260 }, { kind: 'crouch', speed: 100 },
+];
+let actors = [];
+function spawnActors() {
+  for (const a of actors) { scene.remove(a.model.root); a.model.dispose(); }
+  ragdolls.clear();
+  actors = LANES.map((lane, i) => {
+    const model = new AnimalModel(PICK?.[i] && PRESETS[PICK[i]] ? PRESETS[PICK[i]] : randomAppearance());
+    model.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    const weapons = ['rl', 'mg', 'lg', 'sg', 'rg', 'pg', 'gl', 'gt'];
+    model.setWeapon(weapons[i % weapons.length]);
+    scene.add(model.root);
+    return { lane, model, x: -300 + i * 40, y: -270 + i * 90, z: 24, vz: 0, dir: 1, yaw: 0, t: Math.random() * 5, dead: false };
+  });
+}
+spawnActors();
+
+let slow = false;
+document.getElementById('slow').onclick = () => { slow = !slow; };
+document.getElementById('shuffle').onclick = spawnActors;
+let revive = 0;
+document.getElementById('kill').onclick = () => {
+  for (const a of actors) {
+    if (a.dead) continue;
+    a.dead = true;
+    const yaw = a.yaw;
+    const vel = [Math.cos(a.moveYaw ?? yaw) * (a.lane.speed || 0) * a.dir, Math.sin(a.moveYaw ?? yaw) * (a.lane.speed || 0) * a.dir, a.vz];
+    const kick = [(Math.random() - 0.5) * 700, (Math.random() - 0.5) * 700, 150 + Math.random() * 300];
+    if (ragdolls.spawn(a.model, vel, kick)) a.model.root.visible = false;
+  }
+  clearTimeout(revive);
+  revive = setTimeout(() => { for (const a of actors) { a.dead = false; a.model.root.visible = true; } ragdolls.clear(); }, 6000);
+};
+
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (slow) dt *= 0.25;
+  tick(dt);
+  render();
+}
+// debugging hooks: step the bench by hand (background tabs don't animate)
+window.bench = {
+  get actors() { return actors; }, ragdolls, cam, controls,
+  step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) tick(dt); render(); },
+  kill(hold = false) { document.getElementById('kill').click(); if (hold) clearTimeout(revive); },
+};
+function tick(dt) {
+  for (const a of actors) {
+    a.t += dt;
+    const L = a.lane;
+    let fs = 0, ss = 0, ducked = false, onGround = true;
+    if (a.dead) continue;
+    if (L.kind === 'idle') {
+      a.yaw += Math.sin(a.t * 0.7) > 0.6 ? dt * 2.5 : 0; // turn on the spot now and then
+    } else {
+      // back and forth along x
+      if (a.x > 330) a.dir = -1;
+      if (a.x < -330) a.dir = 1;
+      a.x += L.speed * a.dir * dt;
+      const moveYaw = a.dir > 0 ? 0 : Math.PI;
+      a.moveYaw = moveYaw;
+      if (L.kind === 'strafe') { a.yaw = moveYaw + Math.PI / 2; fs = 0; ss = -L.speed; }
+      else if (L.kind === 'back') { a.yaw = moveYaw + Math.PI; fs = -L.speed; }
+      else { a.yaw += ((moveYaw - a.yaw + Math.PI * 3) % (Math.PI * 2) - Math.PI) * Math.min(1, dt * 8); fs = L.speed; }
+      ducked = L.kind === 'crouch';
+    }
+    const floor = floorAt(a.x, a.y) + 24;
+    if (L.kind === 'jump') {
+      a.vz -= 800 * dt;
+      a.z += a.vz * dt;
+      if (a.z <= floor) { a.z = floor; a.vz = a.t % 1.6 < 0.8 ? 270 : 0; }
+      onGround = a.z <= floor + 0.5 && a.vz <= 0;
+    } else {
+      a.z += (floor - a.z) * Math.min(1, dt * 20); // stairs: the view smooths the step
+      a.vz = 0;
+    }
+    const m = a.model;
+    m.root.position.set(a.x, a.y, a.z);
+    m.root.rotation.set(0, 0, a.yaw);
+    m.update({
+      dt, speed: Math.hypot(fs, ss), forwardSpeed: fs, sideSpeed: ss, vz: a.vz, onGround, ducked,
+      pitch: Math.sin(a.t * 0.6) * 20, dead: false, deadTime: 0, firing: false, ground: groundZ,
+    });
+  }
+  ragdolls.update(dt);
+}
+function render() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.floor(w * renderer.getPixelRatio())) { renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+  controls.update();
+  renderer.render(scene, cam);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

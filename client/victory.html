@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beastwars victory stage</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #0c0a10; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  button { position: fixed; left: 12px; top: 12px; background: #2a221a; color: #ffc24a; border: 1px solid #6a5030; border-radius: 6px; padding: 6px 12px; font: 13px system-ui; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="again">Play again</button>
+<script type="module">
+// Preview of the end-of-match victory stage with random beasts.
+import * as THREE from 'three';
+import { VictoryStage } from './render/victory.js';
+import { randomAppearance } from '/shared/appearance.js';
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+let stage = null;
+function start() {
+  stage?.dispose();
+  const team = Math.random() < 0.5;
+  let n = 0;
+  const winners = Array.from({ length: team ? 4 : 1 }, () => ({ appearance: randomAppearance(), name: `Beast ${++n}` }));
+  const losers = Array.from({ length: team ? 4 : 5 }, () => ({ appearance: randomAppearance(), name: `Beast ${++n}` }));
+  // (and the awards line-up: a few made-up best accuracies)
+  const all = [...winners, ...losers];
+  const ws = ['rg', 'lg', 'rl', 'sg', 'mg', 'pg'];
+  const lineup = all.map((p, i) => ({ appearance: p.appearance, name: p.name, awards: ws.filter((_, k) => (k * 3) % all.length === i).map((w) => ({ w, pct: 30 + Math.floor(Math.random() * 50) })) })); // (some win several, some none)
+  stage = new VictoryStage({ winners, losers, color: team ? 0xff3b30 : 0xffc83a, lineup });
+}
+start();
+document.getElementById('again').onclick = start;
+const render = () => {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.floor(w * renderer.getPixelRatio())) renderer.setSize(w, h, false);
+  renderer.render(stage.scene, stage.cam);
+};
+window.victory = { get stage() { return stage; }, step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) stage.update(dt, canvas.clientWidth / canvas.clientHeight); render(); }, start };
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  stage.update(dt, canvas.clientWidth / canvas.clientHeight);
+  render();
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

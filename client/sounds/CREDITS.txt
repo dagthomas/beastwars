@@ -1,0 +1,11 @@
+Sound credits
+
+sfx/shotgun_0.mp3   "Shotgun Firing 3" by freesound_community (Pixabay, #14483),
+                    Pixabay Content License. Trimmed, mono, loudness matched.
+sfx/mg_0.mp3        machinegun.mp3 supplied by the project owner: one shot,
+                    lead trimmed, 1.5x tempo so each round of a 10/s burst stays distinct.
+sfx/grenade_0.mp3   grenadelauncher_shooit.mp3 supplied by the project owner.
+sfx/rail_0.mp3      railgun.mp3 supplied by the project owner (cut to 2.2 s).
+
+The other weapon and impact sounds: generated with Stable Audio Open.
+Music: ACE-Step 1.5. Voices and announcer: OmniVoice.

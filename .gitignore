@@ -1,0 +1,9 @@
+node_modules/
+maps/*.pk3
+maps/layouts/
+.cache/
+cache/
+.claude/
+.fallow/
+tools/beastparts/art/*.blend*
+__pycache__/

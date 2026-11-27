@@ -1,0 +1,41 @@
+RA3MAP17
+
+Title:		Black Moon
+By:		Justin 'StormShadow' Ingels
+Filename:	ra3map17.bsp
+Website:	www.planetquake.com/stormshadow
+Contact:	stormshadow@planetquake.com
+Play Info:	multi-arena map designed for the rocket arena 3 mod for q3a
+
+Map Info:
+	Bot support:		no
+	custom models:		no
+	custom music:		no
+	custom sounds:		no
+	custom textures:	yes.  Textures by speedster (www.planetquake.com/speedy)
+				Skybox by sock (www.planetquake.com/sock)
+
+Design info:
+	tools used:		GTKradiant 1.3.8 beta
+				GTKradiant 1.3.8 GTK2test
+				q3map2toolz 0.5.18
+				Adobe Photoshop 7.0
+				Ifranview 3.80
+
+Thanks to:	meso and the ra3mapproject team (www.planetquake.com/ra3mp) for motivation,
+			beta testing, and creating a supportive community for ra3 mappers
+		Ataxia for including my map in the release
+		Speedy for the texture set
+		Sock for making the skybox
+		Diffuze for reccomending the skybox :D
+		clan zc for hosting the map on their server and beta testing in early stages
+		Tumi for hosting, and being a supportive of the ra3 mapping community
+		everyone who idles in #ra3mapproject on etg
+		anyone who i missed 
+
+Legal stuff:	This map may not be distributed for profit under any circumstances, modified in
+		any way or used as a base for any other map unless you obtain consent from BOTH
+		the mapper and ataxia.  
+
+question, comments and criticisms are welcome:  stormshadow@planetquake.com
+Have fun and enjoy the map!

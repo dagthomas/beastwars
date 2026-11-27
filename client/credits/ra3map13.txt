@@ -1,0 +1,41 @@
+================================================================
+Title                	:  Home Base Of The Assassins
+Date                  	: 10/17/2000 
+Filename            	: ra3map13
+Author               	: David "SgtGhost" Levesque
+Email Address       	: sgtghost@gamespyarcade.com or sgtghost@hotmail.com
+Website		: www.planetquake.com/mahq
+Description           : This is RA3 map. it contains 4 arenas 
+		: and 1 Pickup Map! 
+
+Additional Credits to   : I have a special Thx banner in the waiting room! 
+
+		  	Thx to the ra3 beta team!
+
+================================================================
+
+- Play Information -
+
+Mod		: Rocket Arena 3(RA3) www.planetquake.com/servers/arena
+Players                 : The Arenas are best suited for 1vs1 to 3vs3 and the Pickup map can got to 10vs10 or more!
+Bots                    : There is no bot support for Ra3, not yet anyways!
+
+Arena names:
+Arena1 - The railling box  		(this is a new version from my original "The Railing box" http://www3.sympatico.ca/zokulyn/sgtghost.htm)
+Arena2 - The Chromatic Death
+Arena3 - The Stadium 		(a tribute to the classic  "The Railgun Stadium" for RA2)
+Arena4 - They Try-Out
+Arena5 - The Assassins Hide-Out 
+
+
+Unzip the the zip file ra3map13.zip into your quake3\arena directory. 
+
+
+
+
+
+- Copyright / Permissions -
+You not include or distribute this map in any sort of commercial product without 
+permission from the author.  You may not mass distribute this level via any
+non-electronic means, including but not limited to compact disks, and floppy disks
+without permission from the author.

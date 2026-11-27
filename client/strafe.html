@@ -1,0 +1,979 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Beastwars: strafe jumping explained</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+<style>
+  @font-face { font-family: 'Russo One'; src: url('/vendor/fonts/russo-one/files/russo-one-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Chakra Petch'; font-weight: 600; src: url('/vendor/fonts/chakra-petch/files/chakra-petch-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Chakra Petch'; font-weight: 700; src: url('/vendor/fonts/chakra-petch/files/chakra-petch-latin-700-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Teko'; font-weight: 600; src: url('/vendor/fonts/teko/files/teko-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Teko'; font-weight: 700; src: url('/vendor/fonts/teko/files/teko-latin-700-normal.woff2') format('woff2'); }
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  canvas { position: absolute; left: 0; top: 0; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<script type="module">
+// "Strafe jumping, explained": a narrated explainer rendered by the game's
+// own engine, one frame at a time (tools/trailer/capture.js --page
+// strafe.html drives it). Every number on screen comes from the real
+// movement code: the beasts are driven by scripted input through the real
+// Pmove (shared/pmove.js) at 125 fps on a flat "lab" floor, and the angle
+// chart is measured by running single Pmove frames. The tech chapter films
+// bots fighting in a real arena (menubots.js).
+//
+// The timeline (narration starts) and word timings are injected as
+// window.TRAILER_TIMELINE and window.TRAILER_WORDS (X:/KODE/beastwars-strafe).
+import * as THREE from 'three';
+import { loadClientMap } from './mapload.js';
+import { WorldView } from './render/world.js';
+import { updateMaterials } from './render/materials.js';
+import { makeComposer, padLights } from './warmup.js';
+import { MenuBots } from './menubots.js';
+import { DroneCam } from './menucam.js';
+import { AnimalModel, furFromSettings } from './render/models.js';
+import { loadBeastMeshes } from './render/beastmesh.js';
+await loadBeastMeshes(); // (the sculpted parts: before any beast is built)
+import { Effects } from './render/effects.js';
+import { settings } from './settings.js';
+import { PERF } from './perf.js';
+import { CollisionWorld, boxBrush, rampBrush } from '/shared/collision.js';
+import { PRESETS } from '/shared/appearance.js';
+import {
+  Pmove, createPlayerState, createUserCmd, ENTITYNUM_NONE, PMF_TIME_KNOCKBACK,
+  pm_accelerate, pm_airaccelerate, pm_friction, pm_stopspeed, JUMP_VELOCITY, DEFAULT_GRAVITY, DEFAULT_SPEED,
+} from '/shared/pmove.js';
+import { knockbackVelocity } from '/shared/game.js';
+
+const q = new URLSearchParams(location.search);
+const W = Number(q.get('w') || 1920), H = Number(q.get('h') || 1080), FPS = Number(q.get('fps') || 30);
+const S = W / 1920;
+const TL = window.TRAILER_TIMELINE, WORDS = window.TRAILER_WORDS || {};
+const MS = 8, DT = MS / 1000; // the beasts' physics: 125 fps
+
+// ---------------------------------------------------------------- randomness (deterministic)
+function mulberry(seed) {
+  let st = seed >>> 0 || 1;
+  return () => {
+    st = (st + 0x6d2b79f5) >>> 0;
+    let t = st;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+let rng = mulberry(4242);
+Math.random = () => rng();
+
+// ---------------------------------------------------------------- renderer
+const canvas = document.getElementById('c'), ov = document.getElementById('ov');
+for (const c of [canvas, ov]) { c.width = W; c.height = H; c.style.width = W + 'px'; c.style.height = H + 'px'; }
+const ctx = ov.getContext('2d');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+PERF.fast = false; PERF.lights = 'high'; PERF.load = 0;
+furFromSettings({ ...settings, fur: true, quality: 'high' }, false);
+
+// ---------------------------------------------------------------- time, words
+let T = 0;
+const events = [];
+const cue = (name, gain = 1, t = T) => events.push({ t: +t.toFixed(3), name, gain, ts: 1 });
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(1 - t, 3));
+const lerp = (a, b, t) => a + (b - a) * t;
+const VO = TL.vo; // id -> start
+const IDS = Object.keys(VO).sort();
+function word(line, w, n = 0) {
+  const list = (WORDS[line]?.words || []).filter((x) => x.w.toLowerCase().replace(/[^a-z0-9]/g, '').startsWith(w));
+  return list[n] ? VO[line] + list[n].s : null;
+}
+// the time a word is spoken, or a fallback (seconds into the line)
+const at = (line, w, fallback, n = 0) => word(line, w, n) ?? VO[line] + fallback;
+const lineEnd = (line) => VO[line] + (WORDS[line]?.dur || 5);
+
+// ---------------------------------------------------------------- the lab
+const lab = { scene: new THREE.Scene() };
+lab.scene.background = new THREE.Color(0x0b0f16);
+lab.scene.fog = new THREE.Fog(0x0b0f16, 2600, 9000);
+lab.cam = new THREE.PerspectiveCamera(70, W / H, 4, 30000);
+lab.cam.up.set(0, 0, 1);
+lab.scene.add(new THREE.HemisphereLight(0xb8c8ff, 0x2a2018, 1.25));
+const sun = new THREE.DirectionalLight(0xffe2c0, 2.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -700, right: 700, top: 700, bottom: -700, near: 10, far: 4000 });
+lab.scene.add(sun, sun.target);
+// the floor: a big grid, one tile = 512 units with 64-unit lines
+{
+  const c = document.createElement('canvas'); c.width = c.height = 1024;
+  const g = c.getContext('2d');
+  g.fillStyle = '#1b2230'; g.fillRect(0, 0, 1024, 1024);
+  g.strokeStyle = 'rgba(140,170,220,.16)'; g.lineWidth = 2;
+  for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * 128, 0); g.lineTo(i * 128, 1024); g.stroke(); g.beginPath(); g.moveTo(0, i * 128); g.lineTo(1024, i * 128); g.stroke(); }
+  g.strokeStyle = 'rgba(255,170,90,.38)'; g.lineWidth = 5;
+  g.strokeRect(0, 0, 1024, 1024);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(160, 160);
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(81920, 81920), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0 }));
+  floor.receiveShadow = true;
+  lab.scene.add(floor);
+}
+// the ramp (ProMode ramp-jump demo), visual + brush
+const RAMP = { min: [-6000 + 200, -2000 - 200, 0], max: [-6000 + 520, -2000 + 200, 120] };
+{
+  const [x0, y0] = RAMP.min, [x1, y1, z1] = RAMP.max;
+  const g = new THREE.BufferGeometry();
+  const P = [[x0, y0, 0], [x1, y0, 0], [x1, y0, z1], [x0, y1, 0], [x1, y1, 0], [x1, y1, z1]];
+  const idx = [0, 1, 2, 3, 5, 4, 0, 3, 4, 0, 4, 1, 1, 4, 5, 1, 5, 2, 0, 2, 5, 0, 5, 3];
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P.flat(), 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x3a4660, roughness: 0.7, flatShading: true }));
+  m.castShadow = m.receiveShadow = true;
+  lab.scene.add(m);
+}
+lab.world = new CollisionWorld([boxBrush([-40000, -40000, -64], [40000, 40000, 0]), rampBrush(RAMP.min, RAMP.max, '+x')]);
+lab.effects = new Effects(lab.scene, lab.cam);
+lab.effects.world = lab.world;
+padLights(lab.scene);
+lab.composer = makeComposer(renderer, lab.scene, lab.cam);
+lab.composer.setSize(W, H);
+lab.composer.bloom.strength = 0.22;
+
+// beasts
+function beast(preset, gun = 'rl') {
+  const m = new AnimalModel(PRESETS[preset] || Object.values(PRESETS)[0]);
+  m.setWeapon(gun);
+  m.setFurShells(5);
+  m.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  m.root.visible = false;
+  lab.scene.add(m.root);
+  return m;
+}
+const B1 = beast('fox'), B2 = beast(Object.keys(PRESETS)[3] || 'wolf', 'rg'), B3 = beast(Object.keys(PRESETS)[6] || 'bear', 'sg');
+
+// ---------------------------------------------------------------- the movement, recorded
+// A track: every 8 ms physics frame of a scripted run through the real Pmove.
+function record(frames, control, init = null) {
+  const ps = createPlayerState();
+  ps.origin = [0, 0, 24.125];
+  if (init) init(ps);
+  const cmd = createUserCmd();
+  const out = [];
+  let time = 0;
+  const st = { side: 1, jumps: 0, wasGround: true, landedAt: -1 };
+  for (let f = 0; f < frames; f++) {
+    time += MS; cmd.serverTime = time;
+    const ground = ps.groundEntityNum !== ENTITYNUM_NONE;
+    if (ground && !st.wasGround) { st.landedAt = f; st.jumps++; }
+    control(f, ps, cmd, ground, st);
+    st.wasGround = ground;
+    Pmove({ ps, cmd, world: lab.world });
+    out.push({ o: [...ps.origin], v: [...ps.velocity], yaw: cmd.angles[1], fm: cmd.forwardmove, rm: cmd.rightmove, ground: ps.groundEntityNum !== ENTITYNUM_NONE, wishYaw: st.wishYaw ?? cmd.angles[1], kb: st.kb || 0 });
+  }
+  return out;
+}
+const D2R = Math.PI / 180;
+// forward + strafe toward `side`, with the wish direction turned `theta` off the velocity
+function strafe(ps, cmd, ground, st, { mul = 1, minTheta = 18 } = {}) {
+  const vx = ps.velocity[0], vy = ps.velocity[1], v = Math.hypot(vx, vy);
+  const velYaw = Math.atan2(vy, vx) / D2R;
+  const accel = pm_airaccelerate * DT * DEFAULT_SPEED;
+  const opt = v > DEFAULT_SPEED - accel ? Math.acos(clamp((DEFAULT_SPEED - accel) / v, -1, 1)) / D2R : minTheta;
+  const theta = Math.max(opt * mul, ground ? minTheta : 0);
+  st.wishYaw = velYaw + st.side * theta;
+  cmd.forwardmove = 127;
+  cmd.rightmove = st.side > 0 ? -127 : 127; // (rightmove > 0 strafes right: wishdir turns clockwise)
+  cmd.angles[1] = st.wishYaw - st.side * 45;
+}
+// switch strafe side every other jump: the classic zig-zag
+const zig = (st) => { if (st.landedAt >= 0 && st.jumps % 2 === 0 && st.lastSwitch !== st.jumps) { st.side = -st.side; st.lastSwitch = st.jumps; } };
+
+// 1. the hook: run 7 s at the speed limit, then strafe-jump
+const HOOK_RUN = Math.round(7 / DT);
+const trackHook = record(Math.round(30 / DT), (f, ps, cmd, ground, st) => {
+  if (f < HOOK_RUN) { cmd.forwardmove = 127; cmd.rightmove = 0; cmd.upmove = 0; cmd.angles[1] = 0; st.wishYaw = 0; return; }
+  zig(st);
+  strafe(ps, cmd, ground, st, { mul: 1.3 }); // a good human, not a perfect bot
+  cmd.upmove = ground ? 127 : 0;
+});
+const speedOf = (fr) => Math.hypot(fr.v[0], fr.v[1]);
+const firstAbove = (track, v, from = 0) => { for (let i = from; i < track.length; i++) if (speedOf(track[i]) >= v) return i; return track.length - 1; };
+// line the hook up with the narration: "four hundred" is said as the beast passes 400
+const hookShift = at('01_hook', '400', 6.76) - firstAbove(trackHook, 400, HOOK_RUN) * DT;
+
+// 2. the basics: run, let go (friction), run again
+const B_RELEASE = at('02_basics', 'friction', 11) - VO['02_basics'], B_AGAIN = at('02_basics', 'hold', 17) - VO['02_basics'];
+const trackBasics = record(Math.round(26 / DT), (f, ps, cmd) => {
+  const t = f * DT;
+  const run = t > 4.6 && (t < B_RELEASE + 0.4 || t > B_AGAIN);
+  cmd.forwardmove = run ? 127 : 0; cmd.rightmove = 0; cmd.upmove = 0; cmd.angles[1] = 0;
+});
+
+// 3. the air-acceleration freeze: a real mid-air frame of the hook at ~470 ups
+const freezeIdx = (() => { for (let i = firstAbove(trackHook, 470, HOOK_RUN); i < trackHook.length; i++) if (!trackHook[i].ground && trackHook[i].o[2] > 50) return i; return HOOK_RUN + 200; })();
+
+// 5. friction: from the same moment, one beast bunny-hops, the other waits 0.5 s after landing
+const startFriction = firstAbove(trackHook, 600, HOOK_RUN);
+const seed = trackHook[startFriction];
+const fromSeed = (ps) => { ps.origin = [...seed.o]; ps.velocity = [...seed.v]; ps.groundEntityNum = ENTITYNUM_NONE; };
+const sideAt = (i) => { let side = 1, jumps = 0, was = true, last = -1; for (let f = HOOK_RUN; f <= i; f++) { const g = trackHook[f].ground; if (g && !was) { jumps++; if (jumps % 2 === 0 && last !== jumps) { side = -side; last = jumps; } } was = g; } return side; };
+const seedSide = sideAt(startFriction);
+const trackHop = record(Math.round(6 / DT), (f, ps, cmd, ground, st) => { if (f === 0) st.side = seedSide; strafe(ps, cmd, ground, st, { mul: 1.3 }); cmd.upmove = ground ? 127 : 0; }, fromSeed);
+const trackWait = record(Math.round(6 / DT), (f, ps, cmd, ground, st) => {
+  if (f === 0) st.side = seedSide;
+  const waiting = st.landedAt >= 0 && f - st.landedAt < 63 && st.jumps === 1;
+  if (waiting) { cmd.forwardmove = 127; cmd.rightmove = 0; cmd.upmove = 0; st.wishYaw = cmd.angles[1]; return; }
+  strafe(ps, cmd, ground, st, { mul: 1.3 }); cmd.upmove = ground ? 127 : 0;
+}, fromSeed);
+
+// 6. circle jump: a 90-degree turn on the ground with forward + strafe, then out of the curve
+const CJ0 = 1.8; // starts as "circle" is said
+const trackCircle = record(Math.round(7 / DT), (f, ps, cmd, ground, st) => {
+  const t = f * DT - CJ0 + 0.6;
+  if (t < 0.6) { cmd.forwardmove = 0; cmd.rightmove = 0; cmd.upmove = 0; cmd.angles[1] = 0; st.wishYaw = 0; return; }
+  if (t < 0.6 + 0.32) { cmd.forwardmove = 127; cmd.rightmove = -127; cmd.upmove = 0; cmd.angles[1] = lerp(0, 100, (t - 0.6) / 0.32); st.wishYaw = cmd.angles[1] + 45; return; }
+  // out of the curve: one jump, then fly straight (no more strafing)
+  if (!st.out) { st.out = true; st.outYaw = Math.atan2(ps.velocity[1], ps.velocity[0]) / D2R; }
+  cmd.forwardmove = st.jumpedOut && ground ? 127 : 0; cmd.rightmove = 0; cmd.angles[1] = st.outYaw; st.wishYaw = st.outYaw;
+  cmd.upmove = ground && !st.jumpedOut ? 127 : 0;
+  if (cmd.upmove) st.jumpedOut = true;
+}, (ps) => { ps.origin = [3000, 3000, 24.125]; });
+const plainRun = record(Math.round(7 / DT), (f, ps, cmd, ground, st) => { const t = f * DT - CJ0 + 0.6; cmd.forwardmove = t > 0.6 ? 127 : 0; cmd.rightmove = 0; cmd.upmove = t > 0.92 && ground && !st.j ? 127 : 0; if (cmd.upmove) st.j = true; cmd.angles[1] = 90; }, (ps) => { ps.origin = [3000, 3000, 24.125]; });
+// the fastest each run gets (the circle jump's exit speed)
+const peakSpeed = (tr) => Math.max(...tr.map((x) => Math.hypot(x.v[0], x.v[1])));
+
+// 7. ProMode ramp jump vs a flat jump
+function rampRun(useRamp) {
+  return record(Math.round(3 / DT), (f, ps, cmd, ground, st) => {
+    cmd.forwardmove = 127; cmd.rightmove = 0; cmd.angles[1] = 0;
+    const top = useRamp ? ps.origin[0] > RAMP.max[0] - 50 : ps.origin[0] > RAMP.max[0] - 50;
+    cmd.upmove = !st.jumped && top && ground ? 127 : 0;
+    if (cmd.upmove) st.jumped = true;
+  }, (ps) => { ps.promode = true; ps.origin = [RAMP.min[0] - 160, useRamp ? RAMP.min[1] + 200 : RAMP.min[1] - 260, 24.125]; });
+}
+const trackRampP = rampRun(true), trackFlatP = rampRun(false);
+
+// 8. jump height at 60, 125 and 333 fps: the same single jump at three frame times
+function jumpAt(msec) {
+  const ps = createPlayerState(); ps.origin = [0, 0, 24.125];
+  const cmd = createUserCmd();
+  const pts = []; let t = 0;
+  for (let f = 0; t < 1400; f++) {
+    t += msec; cmd.serverTime = t; cmd.upmove = t > 100 && t <= 100 + msec ? 127 : 0;
+    Pmove({ ps, cmd, world: lab.world });
+    pts.push({ t, z: ps.origin[2] - 24.125 });
+  }
+  return { msec, pts, top: Math.max(...pts.map((p) => p.z)) };
+}
+const JUMPS = [jumpAt(16), jumpAt(8), jumpAt(3)];
+
+// 9. rocket jump: run, then a rocket at the feet (the real knockback)
+const trackRocket = record(Math.round(3 / DT), (f, ps, cmd, ground, st) => {
+  cmd.forwardmove = 127; cmd.rightmove = 0; cmd.angles[1] = 0;
+  cmd.upmove = f === 75 ? 127 : 0;
+  st.kb = 0;
+  if (f === 77) {
+    const kb = knockbackVelocity([0.25, 0, 1], 100, 1);
+    if (kb) { for (let k = 0; k < 3; k++) ps.velocity[k] += kb.kvel[k]; ps.pm_flags |= PMF_TIME_KNOCKBACK; ps.pm_time = kb.time ?? 100; st.kb = 1; }
+  }
+}, (ps) => { ps.origin = [-3000, 2500, 24.125]; });
+
+// 10. the angle chart: speed gained in ONE real Pmove air frame, by angle, at a speed
+function gainCurve(v) {
+  const out = [];
+  for (let deg = 0; deg <= 90; deg += 0.5) {
+    const ps = createPlayerState();
+    ps.origin = [0, 0, 6000]; // far above the floor: airborne
+    ps.velocity = [v, 0, 0];
+    const cmd = createUserCmd();
+    cmd.serverTime = MS;
+    cmd.forwardmove = 127; cmd.rightmove = -127; // forward + strafe: wishdir 45 deg left of the view
+    cmd.angles[1] = deg - 45;
+    Pmove({ ps, cmd, world: lab.world });
+    out.push({ deg, gain: Math.hypot(ps.velocity[0], ps.velocity[1]) - v });
+  }
+  return out;
+}
+// the same PM_Accelerate maths without the end-of-frame rounding (smooth)
+function smoothCurve(v) {
+  const acc = pm_airaccelerate * DT * DEFAULT_SPEED, out = [];
+  for (let deg = 0; deg <= 90; deg += 0.25) {
+    const c = Math.cos(deg * D2R), sn = Math.sin(deg * D2R);
+    const add = clamp(DEFAULT_SPEED - v * c, 0, acc);
+    out.push({ deg, gain: Math.hypot(v + add * c, add * sn) - v });
+  }
+  return out;
+}
+const CURVES = [[320, '#4fd1ff'], [500, '#ffd166'], [700, '#ff6a4d']].map(([v, color]) => {
+  const pts = smoothCurve(v), steps = gainCurve(v);
+  const best = pts.reduce((a, b) => (b.gain > a.gain ? b : a));
+  return { v, color, pts, steps, best };
+});
+
+// ---------------------------------------------------------------- placing a beast from a track
+function sample(track, t) {
+  const i = clamp(t / DT, 0, track.length - 1.001);
+  const a = track[Math.floor(i)], b = track[Math.min(track.length - 1, Math.floor(i) + 1)], k = i - Math.floor(i);
+  return { o: [0, 1, 2].map((c) => lerp(a.o[c], b.o[c], k)), v: [0, 1, 2].map((c) => lerp(a.v[c], b.v[c], k)), yaw: b.yaw, wishYaw: b.wishYaw, ground: a.ground, fm: a.fm, rm: a.rm, idx: Math.floor(i) };
+}
+function pose(m, s, dt, visible = true) {
+  m.root.visible = visible;
+  if (!visible) return;
+  m.root.position.set(s.o[0], s.o[1], s.o[2]);
+  const yaw = s.yaw * D2R;
+  m.root.rotation.set(0, 0, yaw);
+  const v = s.v;
+  m.update({ dt, speed: Math.hypot(v[0], v[1]), forwardSpeed: v[0] * Math.cos(yaw) + v[1] * Math.sin(yaw), sideSpeed: v[0] * Math.sin(yaw) - v[1] * Math.cos(yaw), vz: v[2], onGround: s.ground, ducked: false, pitch: 0, dead: false, deadTime: 0, firing: false, ground: () => 0 });
+}
+const hideAll = () => { for (const m of [B1, B2, B3]) m.root.visible = false; };
+
+// cameras
+const camState = { pos: null, look: null };
+function chase(s, { back = 300, up = 120, side = 90, ahead = 260, smooth = 0.12 } = {}) {
+  const hv = Math.hypot(s.v[0], s.v[1]);
+  const dir = hv > 30 ? [s.v[0] / hv, s.v[1] / hv] : [Math.cos(s.yaw * D2R), Math.sin(s.yaw * D2R)];
+  const want = [s.o[0] - dir[0] * back - dir[1] * side, s.o[1] - dir[1] * back + dir[0] * side, s.o[2] + up];
+  const lk = [s.o[0] + dir[0] * ahead, s.o[1] + dir[1] * ahead, s.o[2] + 10];
+  if (!camState.pos) { camState.pos = want; camState.look = lk; }
+  camState.pos = camState.pos.map((p, k) => lerp(p, want[k], smooth));
+  camState.look = camState.look.map((p, k) => lerp(p, lk[k], smooth * 1.4));
+  lab.cam.position.set(...camState.pos);
+  lab.cam.lookAt(...camState.look);
+}
+function topDown(center, height = 900, yawDeg = 0) {
+  // looking straight down, screen-up = the given world direction
+  lab.cam.position.set(center[0], center[1], center[2] + height);
+  lab.cam.up.set(Math.cos(yawDeg * D2R), Math.sin(yawDeg * D2R), 0);
+  lab.cam.lookAt(center[0], center[1], center[2]);
+  lab.cam.up.set(0, 0, 1);
+}
+function aim(pos, look) { lab.cam.position.set(...pos); lab.cam.lookAt(...look); }
+function renderLab(dt, center) {
+  sun.position.set(center[0] + 600, center[1] - 400, center[2] + 1400);
+  sun.target.position.set(center[0], center[1], center[2]);
+  lab.cam.updateProjectionMatrix();
+  lab.effects.update(dt);
+  updateMaterials(T);
+  lab.composer.render();
+}
+const _v = new THREE.Vector3();
+function project(cam, p) {
+  _v.set(p[0], p[1], p[2]).project(cam);
+  return { x: (_v.x * 0.5 + 0.5) * 1920, y: (-_v.y * 0.5 + 0.5) * 1080, behind: _v.z > 1 };
+}
+
+// ---------------------------------------------------------------- arena stage (the tech chapter)
+const maps = new Map();
+async function arena(mapId, seedN = 3) {
+  if (arena.st?.id === mapId) return arena.st;
+  if (!maps.has(mapId)) maps.set(mapId, await loadClientMap(mapId));
+  const map = maps.get(mapId);
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(64, W / H, 4, 30000);
+  cam.up.set(0, 0, 1);
+  const view = new WorldView(scene, map);
+  view.renderer = renderer;
+  view.setItems(null);
+  rng = mulberry(seedN * 7919);
+  const bots = new MenuBots(scene, cam, map, 8, null, () => false);
+  const drone = new DroneCam(bots.world, cam, bots.hotspot);
+  padLights(scene);
+  const composer = makeComposer(renderer, scene, cam);
+  composer.setSize(W, H);
+  composer.bloom.strength = 0.24;
+  for (let i = 0; i < 240; i++) { bots.update(1 / 60); drone.update(1 / 60, bots.action()); }
+  arena.st = { id: mapId, map, scene, cam, view, bots, drone, composer, time: 0 };
+  return arena.st;
+}
+function renderArena(st, dt, slow = 1) {
+  st.time += dt * slow;
+  st.bots.update(dt * slow);
+  st.drone.update(Math.max(dt * slow, 1 / 240), st.bots.action());
+  st.cam.updateProjectionMatrix();
+  st.view.update(dt, st.cam.position);
+  updateMaterials(st.time);
+  st.composer.render();
+}
+
+// ---------------------------------------------------------------- overlay kit (1920 x 1080 units)
+const C = { vel: '#ff8a3d', wish: '#4fd1ff', add: '#6dff8a', cap: '#ffd166', dim: 'rgba(230,236,255,.75)', ink: '#0a0d14' };
+function txt(s, x, y, { size = 48, font = 'Teko', weight = 700, fill = '#fff', stroke = null, sw = 6, align = 'center', base = 'middle', alpha = 1, spacing = 0, shadow = null, grad = null } = {}) {
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.font = `${weight} ${size}px '${font}'`;
+  ctx.textAlign = align; ctx.textBaseline = base;
+  if (spacing) ctx.letterSpacing = spacing + 'px';
+  if (shadow) { ctx.shadowColor = shadow; ctx.shadowBlur = size * 0.35; }
+  if (stroke) { ctx.lineJoin = 'round'; ctx.strokeStyle = stroke; ctx.lineWidth = sw; ctx.strokeText(s, x, y); }
+  ctx.shadowBlur = 0;
+  if (grad) { const g = ctx.createLinearGradient(0, y - size * 0.5, 0, y + size * 0.5); grad.forEach((c, i) => g.addColorStop(i / (grad.length - 1), c)); ctx.fillStyle = g; } else ctx.fillStyle = fill;
+  ctx.fillText(s, x, y);
+  ctx.restore();
+}
+function box(x, y, w, h, fill = 'rgba(8,11,18,.82)', alpha = 1, stroke = null, r = 10) {
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill();
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+  ctx.restore();
+}
+const fadeIn = (t0, d = 0.35) => clamp((T - t0) / d, 0, 1);
+const window01 = (t0, t1, d = 0.35) => Math.min(fadeIn(t0, d), clamp((t1 - T) / d, 0, 1));
+function arrow(a, b, color, width = 7, label = null, alpha = 1, dash = null) {
+  if (alpha <= 0 || a.behind || b.behind) return;
+  const ang = Math.atan2(b.y - a.y, b.x - a.x), len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len < 10) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round';
+  ctx.shadowColor = color; ctx.shadowBlur = 14;
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x - Math.cos(ang) * 18, b.y - Math.sin(ang) * 18); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(b.x, b.y);
+  ctx.lineTo(b.x - Math.cos(ang - 0.42) * 30, b.y - Math.sin(ang - 0.42) * 30);
+  ctx.lineTo(b.x - Math.cos(ang + 0.42) * 30, b.y - Math.sin(ang + 0.42) * 30);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+  if (label) txt(label, b.x + Math.cos(ang) * 28, b.y + Math.sin(ang) * 28 - 24, { size: 40, fill: color, stroke: '#000', sw: 6, align: Math.cos(ang) >= 0 ? 'left' : 'right', alpha });
+}
+function line(a, b, color, width = 3, alpha = 1, dash = null) {
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = width; if (dash) ctx.setLineDash(dash);
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore();
+}
+// chapter tag, top left
+function chapter(n, title, t0) {
+  const a = fadeIn(t0, 0.5);
+  box(48, 44, 96 + title.length * 22, 64, 'rgba(8,11,18,.78)', a);
+  txt(String(n), 78, 78, { size: 46, fill: C.cap, alpha: a });
+  txt(title, 108, 79, { size: 42, fill: '#fff', align: 'left', alpha: a, spacing: 1 });
+}
+// the big speedometer
+function speedo(v, x = 960, y = 940, label = 'UPS', a = 1) {
+  const over = v > DEFAULT_SPEED + 1;
+  box(x - 190, y - 70, 380, 120, 'rgba(8,11,18,.8)', a);
+  txt(String(Math.round(v)), x - 18, y - 6, { size: 96, font: 'Teko', fill: over ? C.vel : '#fff', align: 'right', alpha: a });
+  txt(label, x + 4, y + 8, { size: 40, fill: C.dim, align: 'left', alpha: a });
+  txt(over ? `+${Math.round(v - DEFAULT_SPEED)} over the limit` : 'speed limit 320', x, y + 38, { size: 26, font: 'Chakra Petch', weight: 600, fill: over ? C.cap : C.dim, alpha: a });
+}
+// speed over time
+function graph(track, t, x, y, w, h, { span = 8, max = 1000, color = C.vel, a = 1, label = 'speed (ups)', from = 0 } = {}) {
+  box(x, y, w, h, 'rgba(8,11,18,.78)', a);
+  const t0 = Math.max(from, t - span);
+  const py = (v) => y + h - 18 - (v / max) * (h - 44);
+  line({ x: x + 10, y: py(320) }, { x: x + w - 10, y: py(320) }, C.cap, 2, a * 0.8, [10, 8]);
+  txt('320', x + w - 14, py(320) - 16, { size: 26, fill: C.cap, align: 'right', alpha: a });
+  ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.beginPath();
+  let first = true;
+  for (let s = t0; s <= t; s += 1 / 30) {
+    const i = clamp(Math.floor(s / DT), 0, track.length - 1);
+    const X = x + 10 + ((s - t0) / span) * (w - 20), Y = py(Math.hypot(track[i].v[0], track[i].v[1]));
+    if (first) { ctx.moveTo(X, Y); first = false; } else ctx.lineTo(X, Y);
+  }
+  ctx.stroke(); ctx.restore();
+  txt(label, x + 14, y + 22, { size: 26, fill: C.dim, align: 'left', alpha: a });
+}
+// a card of code-like lines (label, value)
+function card(x, y, title, rows, a = 1, w = 760) {
+  if (a <= 0) return;
+  const h = 70 + rows.length * 50;
+  box(x, y, w, h, 'rgba(8,11,18,.86)', a, 'rgba(255,209,102,.35)');
+  txt(title, x + 26, y + 38, { size: 40, fill: C.cap, align: 'left', alpha: a });
+  rows.forEach((r, i) => {
+    const ra = typeof r[2] === 'number' ? Math.min(a, r[2]) : a;
+    txt(r[0], x + 30, y + 92 + i * 50, { size: 30, font: 'Chakra Petch', weight: 600, fill: '#dfe6ff', align: 'left', alpha: ra });
+    if (r[1] != null) txt(r[1], x + w - 28, y + 92 + i * 50, { size: 34, font: 'Chakra Petch', weight: 700, fill: r[3] || C.cap, align: 'right', alpha: ra });
+  });
+}
+function keys(fm, rm, x = 1700, y = 900, a = 1) {
+  const k = (label, on, kx, ky) => { box(kx, ky, 70, 64, on ? C.cap : 'rgba(8,11,18,.8)', a, 'rgba(255,255,255,.25)', 8); txt(label, kx + 35, ky + 34, { size: 40, fill: on ? '#1a1004' : '#fff', alpha: a }); };
+  k('W', fm > 0, x, y - 74); k('A', rm < 0, x - 76, y); k('S', fm < 0, x, y); k('D', rm > 0, x + 76, y);
+}
+function caption(s, t0, t1, y = 1000) {
+  const a = window01(t0, t1, 0.25);
+  if (a <= 0) return;
+  ctx.save(); ctx.font = "700 54px 'Teko'"; const w = ctx.measureText(s).width + 70; ctx.restore();
+  box(960 - w / 2, y - 40, w, 74, 'rgba(8,11,18,.8)', a);
+  txt(s, 960, y, { size: 54, fill: '#fff', alpha: a });
+}
+function logo(x, y, size, a = 1) {
+  txt('BEASTWARS', x + 6, y + 9, { size, font: 'Russo One', weight: 400, fill: '#3a1200', alpha: a * 0.9 });
+  txt('BEASTWARS', x, y, { size, font: 'Russo One', weight: 400, grad: ['#fff3d6', '#ffd166', '#ff7a1a'], alpha: a, shadow: 'rgba(255,110,20,.6)' });
+}
+function vignette() {
+  const v = ctx.createRadialGradient(960, 540, 420, 960, 540, 1200);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.55)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, 1920, 1080);
+}
+function fade(a) { if (a > 0) { ctx.fillStyle = `rgba(0,0,0,${clamp(a, 0, 1)})`; ctx.fillRect(0, 0, 1920, 1080); } }
+// a world-space vector drawn from a point, projected
+function vec(from, d, scale, color, label, a = 1, width = 7, dash = null) {
+  arrow(project(lab.cam, from), project(lab.cam, [from[0] + d[0] * scale, from[1] + d[1] * scale, from[2] + (d[2] || 0) * scale]), color, width, label, a, dash);
+}
+
+// ---------------------------------------------------------------- sections
+const sections = IDS.map((id, i) => ({ id, start: i === 0 ? 0 : VO[id] - 0.6, end: i + 1 < IDS.length ? VO[IDS[i + 1]] - 0.6 : TL.duration }));
+const sec = (id) => sections.find((s) => s.id === id);
+let trail = [];
+
+const RENDER = {
+  // ---- 1. the hook
+  '01_hook'(dt, s0) {
+    const s = sample(trackHook, T + hookShift);
+    hideAll(); pose(B1, s, dt);
+    chase(s, { back: 230, up: 110, side: 90, ahead: 240, smooth: 0.3 });
+    renderLab(dt, s.o);
+    const v = Math.hypot(s.v[0], s.v[1]);
+    speedo(v);
+    graph(trackHook, T + hookShift, 1380, 60, 490, 230, { span: 10, max: 900, from: 0 });
+    keys(s.fm, s.rm);
+    const apart = at('01_hook', 'apart', 12.8);
+    if (T > apart) {
+      const k = ease((T - apart) / 0.6);
+      fade(k * 0.55);
+      txt('STRAFE JUMPING', 960, 470, { size: 150, font: 'Russo One', weight: 400, grad: ['#fff3d6', '#ffd166', '#ff7a1a'], alpha: k });
+      txt('EXPLAINED, WITH THE REAL MOVEMENT CODE', 960, 580, { size: 52, fill: '#fff', alpha: k, spacing: 3 });
+    }
+    fade(1 - fadeIn(0, 0.8));
+  },
+  // ---- 2. the basics
+  '02_basics'(dt, s0) {
+    const t = T - VO['02_basics'];
+    const s = sample(trackBasics, t);
+    hideAll(); pose(B1, s, dt);
+    aim([s.o[0] - 120, s.o[1] - 380, 110], [s.o[0] + 120, s.o[1], 30]);
+    renderLab(dt, s.o);
+    chapter(1, 'THE SPEED LIMIT', s0.start);
+    const w0 = at('02_basics', 'wish', 5.6);
+    if (T > w0) vec([s.o[0], s.o[1], 4], [Math.cos(s.yaw * D2R), Math.sin(s.yaw * D2R), 0], 140, C.wish, 'wish direction', fadeIn(w0));
+    const v = Math.hypot(s.v[0], s.v[1]);
+    if (v > 5) vec([s.o[0], s.o[1], 34], [s.v[0] / v, s.v[1] / v, 0], v * 0.45, C.vel, `${Math.round(v)} ups`, 1);
+    card(60, 160, 'shared/pmove.js', [
+      ['wishspeed  (ps.speed)', String(DEFAULT_SPEED), fadeIn(at('02_basics', '320', 7.6))],
+      ['pm_accelerate  (ground)', String(pm_accelerate), fadeIn(at('02_basics', 'ground', 8.5))],
+      ['pm_friction', String(pm_friction), fadeIn(at('02_basics', 'friction', 11))],
+      ['pm_stopspeed', String(pm_stopspeed), fadeIn(at('02_basics', 'friction', 11) + 0.4)],
+    ], fadeIn(w0 - 1.5), 640);
+    graph(trackBasics, t, 1380, 60, 490, 230, { span: 12, max: 500, color: C.vel });
+    keys(s.fm, s.rm);
+    const hold = at('02_basics', 'hold', 17);
+    caption('holding forward: never faster than 320', hold + 1.5, s0.end);
+  },
+  // ---- 3. accelerate(): frozen mid-air
+  '03_accel'(dt, s0) {
+    const fr = trackHook[freezeIdx];
+    const v = Math.hypot(fr.v[0], fr.v[1]);
+    const velYaw = Math.atan2(fr.v[1], fr.v[0]) / D2R;
+    const side = Math.sin((fr.wishYaw - velYaw) * D2R) >= 0 ? 1 : -1;
+    // the wish direction turned so the projection is 12 under the cap
+    const theta = Math.acos(clamp((DEFAULT_SPEED - 12) / v, -1, 1)) / D2R;
+    const wishYaw = velYaw + side * theta;
+    const s = { o: fr.o, v: fr.v, yaw: wishYaw - side * 45, ground: false };
+    hideAll(); pose(B1, s, 0.0001);
+    // screen-up is the side the wish direction turns to, the beast sits low in the frame
+    const upYaw = velYaw + 90; // (looking down: screen-right is then the velocity)
+    const upDir = [Math.cos(upYaw * D2R), Math.sin(upYaw * D2R)];
+    const fwd = [Math.cos(velYaw * D2R), Math.sin(velYaw * D2R)];
+    const wishUp = side > 0; // (layout: beast above the card when the wish turns down)
+    const off = wishUp ? 230 : -230;
+    const ctr = [fr.o[0] + upDir[0] * off + fwd[0] * 220, fr.o[1] + upDir[1] * off + fwd[1] * 220, fr.o[2]];
+    const k = ease((T - s0.start) / 2.5);
+    if (k < 1) {
+      const top = [ctr[0], ctr[1], fr.o[2] + 950];
+      const sidePos = [fr.o[0] - fwd[0] * 330, fr.o[1] - fwd[1] * 330, fr.o[2] + 130];
+      lab.cam.up.set(lerp(0, upDir[0], k), lerp(0, upDir[1], k), lerp(1, 0.001, k));
+      lab.cam.position.set(...sidePos.map((c, i) => lerp(c, top[i], k)));
+      lab.cam.lookAt(...[0, 1, 2].map((i) => lerp(fr.o[i], ctr[i], k)));
+      lab.cam.up.set(0, 0, 1);
+    } else topDown(ctr, 950, upYaw);
+    renderLab(0.0001, fr.o);
+    chapter(2, 'ACCELERATE()', s0.start);
+    const wd = [Math.cos(wishYaw * D2R), Math.sin(wishYaw * D2R), 0];
+    const cur = fr.v[0] * wd[0] + fr.v[1] * wd[1];
+    const SC = 0.62;
+    const P = [fr.o[0], fr.o[1], fr.o[2]];
+    const tVel = at('03_accel', 'asks', 6.3), tDot = at('03_accel', 'dot', 9.6), tUnder = at('03_accel', 'under', 13.4), tAir = at('03_accel', 'air', 17.6);
+    vec(P, [fr.v[0] / v, fr.v[1] / v, 0], v * SC, C.vel, `velocity ${Math.round(v)}`, fadeIn(s0.start + 1.5));
+    vec(P, wd, 430 * SC, C.wish, 'wish direction', fadeIn(tVel));
+    if (T > tDot) {
+      const tip = project(lab.cam, [P[0] + fr.v[0] * SC, P[1] + fr.v[1] * SC, P[2]]);
+      const foot = project(lab.cam, [P[0] + wd[0] * cur * SC, P[1] + wd[1] * cur * SC, P[2]]);
+      line(tip, foot, '#fff', 3, fadeIn(tDot), [10, 10]);
+      vec([P[0], P[1], P[2] + 2], wd, cur * SC, '#ffffff', null, fadeIn(tDot) * 0.9, 12);
+      txt(`projection = ${cur.toFixed(1)}`, (foot.x + tip.x) / 2 + 30, (foot.y + tip.y) / 2, { size: 40, fill: '#fff', stroke: '#000', sw: 6, align: 'left', alpha: fadeIn(tDot) });
+    }
+    if (T > tUnder) {
+      const c = project(lab.cam, [P[0] + wd[0] * 320 * SC, P[1] + wd[1] * 320 * SC, P[2]]);
+      ctx.save(); ctx.globalAlpha = fadeIn(tUnder); ctx.fillStyle = C.cap; ctx.beginPath(); ctx.arc(c.x, c.y, 14, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      txt('cap: 320', c.x - 26, c.y + 4, { size: 40, fill: C.cap, stroke: '#000', sw: 6, align: 'right', alpha: fadeIn(tUnder) });
+    }
+    const add = DEFAULT_SPEED - cur, acc = pm_airaccelerate * DT * DEFAULT_SPEED;
+    card(820, wishUp ? 110 : 700, 'PM_Accelerate · shared/pmove.js', [
+      ['currentspeed = DotProduct(velocity, wishdir)', cur.toFixed(1), fadeIn(tDot)],
+      ['addspeed = wishspeed − currentspeed', add.toFixed(1), fadeIn(tUnder)],
+      [`accelspeed = ${pm_airaccelerate} × ${DT} × ${DEFAULT_SPEED}   (air)`, acc.toFixed(2), fadeIn(tAir), C.add],
+      ['added = min(accelspeed, addspeed)', Math.max(0, Math.min(acc, add)).toFixed(2), fadeIn(tAir + 1.5), C.add],
+    ], fadeIn(s0.start + 3), 1040);
+    vignette();
+  },
+  // ---- 4. the turn: live, top-down, slow, then normal speed
+  '04_turn'(dt, s0) {
+    const tHold = at('04_turn', 'hold', 14.5);
+    const slow = T < tHold ? 0.18 : 1;
+    if (!this.tt || T - dt < s0.start) { this.tt = (freezeIdx - 40) * DT; trail = []; }
+    this.tt += dt * slow;
+    const s = sample(trackHook, this.tt);
+    hideAll(); pose(B1, s, dt * slow);
+    const v = Math.hypot(s.v[0], s.v[1]);
+    const velYaw = Math.atan2(s.v[1], s.v[0]) / D2R;
+    const sideNow = Math.sin((s.wishYaw - velYaw) * D2R) >= 0 ? 1 : -1;
+    if (!this.side || T - dt < s0.start) this.side = sideNow;
+    if (T < tHold) topDown(s.o, 1100, velYaw + 90);
+    else chase(s, { back: 340, up: 150, side: 0, ahead: 300, smooth: T - tHold < 0.05 ? 1 : 0.12 });
+    renderLab(dt * slow, s.o);
+    chapter(3, 'TURN AWAY FROM THE LIMIT', s0.start);
+    trail.push([...s.o]); if (trail.length > 400) trail.shift();
+    ctx.save(); ctx.strokeStyle = 'rgba(255,138,61,.55)'; ctx.lineWidth = 4; ctx.beginPath();
+    trail.forEach((p, i) => { const q2 = project(lab.cam, [p[0], p[1], 2]); if (i) ctx.lineTo(q2.x, q2.y); else ctx.moveTo(q2.x, q2.y); }); ctx.stroke(); ctx.restore();
+    if (T < tHold) {
+      const wd = [Math.cos(s.wishYaw * D2R), Math.sin(s.wishYaw * D2R), 0];
+      const P = [s.o[0], s.o[1], s.o[2]];
+      vec(P, [s.v[0] / v, s.v[1] / v, 0], v * 0.5, C.vel, `velocity ${Math.round(v)}`);
+      vec(P, wd, 320 * 0.5, C.wish, 'wish');
+      const cur = s.v[0] * wd[0] + s.v[1] * wd[1];
+      const added = Math.max(0, Math.min(pm_airaccelerate * DT * DEFAULT_SPEED, DEFAULT_SPEED - cur));
+      const tPush = at('04_turn', 'sideways', 8.3);
+      if (T > tPush && !s.ground) vec([P[0] + s.v[0] * 0.5, P[1] + s.v[1] * 0.5, P[2]], wd, added * 25, C.add, null, fadeIn(tPush));
+        const tipP = project(lab.cam, [P[0] + s.v[0] * 0.5, P[1] + s.v[1] * 0.5, P[2]]);
+        txt(`+${added.toFixed(2)} this frame (arrow ×25)`, tipP.x + 20, tipP.y + 70, { size: 38, fill: C.add, stroke: '#000', sw: 6, align: 'left', alpha: fadeIn(tPush) });
+      const ang = Math.abs(((s.wishYaw - velYaw + 540) % 360) - 180);
+      card(60, 760, 'this frame (slow motion)', [['angle between velocity and wish', `${ang.toFixed(1)}°`], ['projection under the cap by', `${(DEFAULT_SPEED - cur).toFixed(1)}`]], 1, 800);
+    } else {
+      keys(s.fm, s.rm);
+      caption('forward + strafe, sweep the mouse the same way', tHold + 0.4, s0.end);
+    }
+    speedo(v, 1690, 120, 'UPS');
+  },
+  // ---- 5. the angle chart
+  '05_angle'(dt, s0) {
+    const t = T - VO['05_angle'];
+    const s = sample(trackHook, (HOOK_RUN + 400) * DT + t);
+    hideAll(); pose(B1, s, dt);
+    chase(s, { back: 260, up: 140, side: 110, ahead: 260, smooth: 0.3 });
+    renderLab(dt, s.o);
+    fade(0.62);
+    chapter(4, 'THE BEST ANGLE GROWS WITH SPEED', s0.start);
+    const x0 = 250, y0 = 210, w = 1420, h = 600;
+    box(x0 - 60, y0 - 60, w + 130, h + 170, 'rgba(8,11,18,.82)', fadeIn(s0.start + 0.3));
+    const maxG = 3.2;
+    const X = (deg) => x0 + (deg / 90) * w, Y = (g) => y0 + h - (Math.max(0, g) / maxG) * h;
+    ctx.save(); ctx.globalAlpha = fadeIn(s0.start + 0.3); ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0, y0 + h); ctx.lineTo(x0 + w, y0 + h); ctx.stroke(); ctx.restore();
+    for (let d = 0; d <= 90; d += 15) txt(`${d}°`, X(d), y0 + h + 34, { size: 32, fill: C.dim, alpha: fadeIn(s0.start + 0.3) });
+    for (let g = 0; g <= 3; g += 0.5) txt(g.toFixed(1), x0 - 18, Y(g), { size: 30, fill: C.dim, align: 'right', alpha: fadeIn(s0.start + 0.3) });
+    txt('angle between velocity and wish direction', x0 + w / 2, y0 + h + 76, { size: 34, fill: C.dim, alpha: fadeIn(s0.start + 0.3) });
+    txt('speed gained in one 8 ms air frame (ups) · PM_Accelerate', x0, y0 - 26, { size: 34, fill: C.dim, align: 'left', alpha: fadeIn(s0.start + 0.3) });
+    txt('dashed: a full Pmove() frame, after its velocity is rounded to whole numbers', x0 + w, y0 + h + 112, { size: 26, fill: C.dim, align: 'right', alpha: fadeIn(s0.start + 0.3) * 0.8 });
+    const words = [at('05_angle', '320', 6.24), at('05_angle', '500', 7.68), at('05_angle', '700', 8.52)];
+    CURVES.forEach((c, i) => {
+      const a = fadeIn(words[i], 0.6);
+      if (a <= 0) return;
+      const n = Math.floor(c.pts.length * clamp((T - words[i]) / 1.0, 0, 1));
+      const ns = Math.floor(c.steps.length * clamp((T - words[i]) / 1.0, 0, 1));
+      ctx.save(); ctx.globalAlpha = a * 0.35; ctx.strokeStyle = c.color; ctx.lineWidth = 2; ctx.setLineDash([6, 6]); ctx.beginPath();
+      c.steps.slice(0, ns).forEach((p, j) => (j ? ctx.lineTo(X(p.deg), Y(p.gain)) : ctx.moveTo(X(p.deg), Y(p.gain)))); ctx.stroke(); ctx.restore();
+      ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = c.color; ctx.lineWidth = 5; ctx.shadowColor = c.color; ctx.shadowBlur = 10; ctx.beginPath();
+      c.pts.slice(0, n).forEach((p, j) => (j ? ctx.lineTo(X(p.deg), Y(p.gain)) : ctx.moveTo(X(p.deg), Y(p.gain)))); ctx.stroke(); ctx.restore();
+      if (n >= c.pts.length - 1) {
+        const bx = X(c.best.deg), by = Y(c.best.gain);
+        ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = c.color; ctx.beginPath(); ctx.arc(bx, by, 11, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        txt(`${c.v} ups: best ${c.best.deg.toFixed(1)}° (+${c.best.gain.toFixed(2)})`, bx + 18, by - 30 - i * 2, { size: 34, fill: c.color, align: 'left', stroke: '#000', sw: 5, alpha: a });
+      }
+    });
+    const tSlow = at('05_angle', 'quickly', 15.5);
+    if (T > tSlow) {
+      const a = fadeIn(tSlow);
+      graph(trackHook, (HOOK_RUN * DT) + 14 * clamp((T - tSlow) / 3.5, 0, 1), 1120, 640, 560, 210, { span: 14, max: 1400, a, label: 'speed while strafe-jumping', from: HOOK_RUN * DT });
+    }
+  },
+  // ---- 6. friction & bunny hopping
+  '06_friction'(dt, s0) {
+    const tLand = at('06_friction', 'land', 7.7);
+    const t = Math.max(0, T - tLand + 0.6); // both runs start just before landing as "land" is said
+    const a = sample(trackHop, t), b = sample(trackWait, t);
+    hideAll();
+    pose(B1, a, dt); pose(B2, b, dt);
+    if (T - dt < s0.start || !this.trA) { this.trA = []; this.trB = []; this.cam = null; }
+    if (T > tLand - 0.6) { this.trA.push([...a.o]); this.trB.push([...b.o]); }
+    const mid = [(a.o[0] + b.o[0]) / 2, (a.o[1] + b.o[1]) / 2, 30];
+    const sep = Math.hypot(a.o[0] - b.o[0], a.o[1] - b.o[1]);
+    const hv = Math.hypot(a.v[0], a.v[1]) || 1;
+    const want = { c: mid, h: Math.max(1500, sep * 1.4 + 900), yaw: Math.atan2(a.v[1], a.v[0]) / D2R + 90 };
+    this.cam = this.cam ? { c: this.cam.c.map((p, k) => lerp(p, want.c[k], 0.12)), h: lerp(this.cam.h, want.h, 0.08), yaw: this.cam.yaw } : want;
+    topDown(this.cam.c, this.cam.h, this.cam.yaw);
+    void hv;
+    renderLab(dt, mid);
+    chapter(5, 'FRICTION & BUNNY HOPPING', s0.start);
+    const drawTrail = (tr, color) => { ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 5; ctx.beginPath(); tr.forEach((p, i) => { const q2 = project(lab.cam, [p[0], p[1], 2]); if (i) ctx.lineTo(q2.x, q2.y); else ctx.moveTo(q2.x, q2.y); }); ctx.stroke(); ctx.restore(); };
+    drawTrail(this.trA, C.add); drawTrail(this.trB, '#ff6a4d');
+    const tag = (st, label, color) => { const p = project(lab.cam, st.o); box(p.x + 24, p.y - 44, 250, 78, 'rgba(8,11,18,.85)', fadeIn(tLand - 0.6)); txt(`${Math.round(Math.hypot(st.v[0], st.v[1]))} ups`, p.x + 40, p.y - 18, { size: 44, fill: color, align: 'left', alpha: fadeIn(tLand - 0.6) }); txt(label, p.x + 40, p.y + 16, { size: 26, fill: C.dim, align: 'left', alpha: fadeIn(tLand - 0.6) }); };
+    tag(a, 'jumps on landing', C.add);
+    tag(b, 'waits half a second', '#ff6a4d');
+    const tGround = at('06_friction', 'ground', 1.1);
+    const sp = 600;
+    card(60, 150, 'PM_Friction · on the ground only', [
+      ['drop = max(speed, pm_stopspeed) × pm_friction × frametime', null],
+      [`at ${sp} ups:  ${sp} × ${pm_friction} × ${DT}`, `−${(sp * pm_friction * DT).toFixed(1)} / frame`, 1, '#ff6a4d'],
+    ], fadeIn(tGround), 1100);
+    // both speeds over time
+    const ga = fadeIn(tLand - 0.6);
+    if (ga > 0) {
+      const gx = 1240, gy = 690, gw = 620, gh = 300, span = 5.5;
+      box(gx, gy, gw, gh, 'rgba(8,11,18,.85)', ga);
+      txt('speed after landing', gx + 18, gy + 26, { size: 30, fill: C.dim, align: 'left', alpha: ga });
+      const py = (v) => gy + gh - 20 - (v / 1000) * (gh - 60);
+      line({ x: gx + 12, y: py(320) }, { x: gx + gw - 12, y: py(320) }, C.cap, 2, ga * 0.7, [8, 8]);
+      for (const [tr, color] of [[trackHop, C.add], [trackWait, '#ff6a4d']]) {
+        ctx.save(); ctx.globalAlpha = ga; ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.beginPath();
+        for (let x = 0; x <= Math.min(t, span); x += 1 / 30) { const i = clamp(Math.floor(x / DT), 0, tr.length - 1); const X = gx + 12 + (x / span) * (gw - 24), Y = py(Math.hypot(tr[i].v[0], tr[i].v[1])); if (x === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y); }
+        ctx.stroke(); ctx.restore();
+      }
+    }
+    const tHop = at('06_friction', 'hopping', 15.5);
+    caption('jump on the landing frame: friction never runs', at('06_friction', 'very', 12.2), tHop, 1010);
+    if (T > tHop) txt('BUNNY HOP', 960, 540, { size: 120, font: 'Russo One', weight: 400, grad: ['#e9fff0', '#6dff8a', '#1aa34a'], stroke: '#06210f', sw: 10, alpha: window01(tHop, s0.end) });
+  },
+  // ---- 7. circle jumps, ramps, 125 fps
+  '07_tricks'(dt, s0) {
+    const tRamp = at('07_tricks', 'ramp', 6.3), t125 = at('07_tricks', '125', 10.2) ?? at('07_tricks', 'hundred', 10.2);
+    const tFps = word('07_tricks', '125') ?? word('07_tricks', 'one') ?? VO['07_tricks'] + 10.2;
+    hideAll();
+    if (T < tRamp - 0.3) {
+      const t = T - s0.start;
+      const s = sample(trackCircle, t), p = sample(plainRun, t);
+      pose(B1, s, dt); pose(B3, { ...p, o: [p.o[0] + 220, p.o[1], p.o[2]] }, dt);
+      const ym = (s.o[1] + p.o[1]) / 2, xm = (s.o[0] + p.o[0] + 220) / 2;
+      aim([xm - 520, ym - 420, 260], [xm, ym + 120, 30]);
+      renderLab(dt, [xm, ym, 0]);
+      chapter(6, 'CIRCLE JUMP · RAMPS · 125 FPS', s0.start);
+      const lbl = (st, x, txtS, color) => { const q2 = project(lab.cam, [st.o[0] + x, st.o[1], st.o[2] + 80]); txt(`${Math.round(Math.hypot(st.v[0], st.v[1]))} ups`, q2.x, q2.y - 40, { size: 48, fill: color, stroke: '#000', sw: 6 }); txt(txtS, q2.x, q2.y - 4, { size: 30, fill: C.dim, stroke: '#000', sw: 5 }); };
+      lbl(s, 0, 'circle jump', C.add); lbl(p, 220, 'plain jump', '#fff');
+      card(60, 150, 'jump exit speed', [['plain run + jump', `${Math.round(peakSpeed(plainRun))} ups`, 1, '#fff'], ['circle jump', `${Math.round(peakSpeed(trackCircle))} ups`, 1, C.add]], fadeIn(at('07_tricks', 'curve', 5.4)), 640);
+    } else if (T < tFps - 0.3) {
+      const t = T - (tRamp - 0.3);
+      const r = sample(trackRampP, t), f = sample(trackFlatP, t);
+      pose(B1, r, dt); pose(B3, f, dt);
+      aim([RAMP.min[0] + 220, RAMP.min[1] - 760, 150], [RAMP.min[0] + 260, RAMP.min[1] + 60, 120]);
+      renderLab(dt, [RAMP.min[0], RAMP.min[1], 0]);
+      chapter(6, 'CIRCLE JUMP · RAMPS · 125 FPS', s0.start);
+      const peak = (tr) => Math.max(...tr.map((x) => x.o[2])) - 24.125;
+      card(60, 160, 'ProMode (CPM) jump: velocity.z = max(0, climb) + 270', [['flat-ground jump peak', `${peak(trackFlatP).toFixed(0)} u`, 1, '#fff'], ['jump off the ramp top: peak', `${peak(trackRampP).toFixed(0)} u`, 1, C.add]], fadeIn(tRamp), 1080);
+    } else {
+      // three beasts jump at once: 60, 125, 333 fps
+      const t = T - (tFps - 0.3);
+      const models = [B3, B1, B2];
+      const zAt = (j, tt) => { const ms = clamp(tt * 1000 % 1600, 0, 1399); const p = j.pts.find((x) => x.t >= ms) || j.pts[j.pts.length - 1]; return p.z; };
+      JUMPS.forEach((j, i) => pose(models[i], { o: [-1000 + i * 180, -4000, 24.125 + zAt(j, t)], v: [0, 0, 0], yaw: 90, ground: zAt(j, t) < 0.5, fm: 0, rm: 0 }, dt));
+      aim([-820, -4520, 70], [-820, -4000, 60]);
+      renderLab(dt, [-820, -4000, 0]);
+      chapter(6, 'CIRCLE JUMP · RAMPS · 125 FPS', s0.start);
+      JUMPS.forEach((j, i) => {
+        const p = project(lab.cam, [-1000 + i * 180, -4000, 24.125 + j.top + 50]);
+        txt(`${Math.round(1000 / j.msec)} fps`, p.x, p.y - 46, { size: 48, fill: i === 1 ? C.cap : '#fff', stroke: '#000', sw: 6 });
+        txt(`peak ${j.top.toFixed(1)}`, p.x, p.y - 8, { size: 34, fill: C.dim, stroke: '#000', sw: 5 });
+      });
+      const tRound = at('07_tricks', 'rounds', 16.5);
+      card(60, 700, 'SnapVector: velocity rounded every frame', [
+        [`gravity per 8 ms frame: ${DEFAULT_GRAVITY} × ${DT}`, (DEFAULT_GRAVITY * DT).toFixed(1)],
+        ['after rounding to a whole number', '6', 1, C.add],
+        [`jump velocity ${JUMP_VELOCITY} · same code, different frame time`, null],
+      ], fadeIn(tRound), 1000);
+    }
+  },
+  // ---- 8. rocket jump
+  '08_rocket'(dt, s0) {
+    const t = T - s0.start + 0.2;
+    const s = sample(trackRocket, t);
+    hideAll(); pose(B1, s, dt);
+    if (s.idx >= 77 && !this.boom) { this.boom = true; lab.effects.explosion([s.o[0], s.o[1], s.o[2] - 20], 'rocket'); cue('explode', 0.9); }
+    if (T - dt < s0.start) this.boom = false;
+    aim([s.o[0] - 170, s.o[1] - 380, 110], [s.o[0] + 60, s.o[1], s.o[2] + 40]);
+    renderLab(dt, s.o);
+    speedo(Math.hypot(s.v[0], s.v[1], s.v[2]), 960, 940, 'UPS');
+    chapter(7, 'ROCKET JUMP', s0.start);
+  },
+  // ---- 9–12. the tech, over a real arena
+  async '09_tech'(dt, s0) { await techFrame(dt, s0, 'bsp:beastwars1on1_3:all', diagramPort); },
+  async '10_net'(dt, s0) { await techFrame(dt, s0, 'bsp:beastwars1on1_3:all', diagramNet); },
+  async '11_hits'(dt, s0) { await techFrame(dt, s0, 'bsp:cpm22:all', diagramHits); },
+  async '12_render'(dt, s0) { await techFrame(dt, s0, 'bsp:cpm22:all', diagramRender); },
+  // ---- 13. outro
+  '13_outro'(dt, s0) {
+    const s = sample(trackHook, (HOOK_RUN + 300) * DT + (T - s0.start));
+    hideAll(); pose(B1, s, dt);
+    chase(s, { back: 250, up: 120, side: 100, ahead: 260, smooth: 0.3 });
+    renderLab(dt, s.o);
+    speedo(Math.hypot(s.v[0], s.v[1]));
+    keys(s.fm, s.rm);
+    const tSecret = at('13_outro', 'secret', 3.3);
+    caption('turn · strafe · jump on the landing frame · repeat', s0.start + 0.6, tSecret + 0.8, 160);
+    const tGo = at('13_outro', 'go', 4.3);
+    if (T > tGo) {
+      const k = ease((T - tGo) / 0.8);
+      fade(k * 0.6);
+      logo(960, 470, 190, k);
+      txt('FREE · IN YOUR BROWSER', 960, 600, { size: 60, fill: '#fff', alpha: k, spacing: 4 });
+      txt('beastwars.dagthom.as', 960, 680, { size: 56, fill: C.cap, alpha: k });
+    }
+    fade(clamp((T - (TL.duration - 1.2)) / 1.2, 0, 1));
+  },
+};
+
+// the tech chapter: bots fighting in an arena, a diagram on top
+async function techFrame(dt, s0, mapId, diagram) {
+  const st = await arena(mapId);
+  hideAll();
+  renderArena(st, dt, 0.6);
+  fade(0.45);
+  vignette();
+  diagram(s0, st);
+}
+function tbox(x, y, w, h, title, sub, color, a) {
+  box(x, y, w, h, 'rgba(8,11,18,.88)', a, color);
+  txt(title, x + w / 2, y + h / 2 - (sub ? 18 : 0), { size: 46, fill: color, alpha: a });
+  if (sub) txt(sub, x + w / 2, y + h / 2 + 26, { size: 30, font: 'Chakra Petch', weight: 600, fill: C.dim, alpha: a });
+}
+function flow(a, b, color, alpha, label, prog = null) {
+  arrow(a, b, color, 6, null, alpha);
+  if (label) txt(label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 30, { size: 34, fill: color, stroke: '#000', sw: 5, alpha });
+  if (prog != null && alpha > 0) {
+    for (let k = 0; k < 4; k++) {
+      const f = (prog + k / 4) % 1;
+      ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(lerp(a.x, b.x, f), lerp(a.y, b.y, f), 8, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+  }
+}
+function diagramPort(s0) {
+  chapter(8, 'FAST AND PLAYABLE · THE PORT', s0.start);
+  const tLine = at('09_tech', 'line', 6.6), tSame = at('09_tech', 'very', 8.5) ?? at('09_tech', 'same', 9);
+  tbox(170, 250, 560, 150, 'bg_pmove.c', 'Quake III Arena (1999)', '#ff9b6b', fadeIn(s0.start + 0.6));
+  flow({ x: 740, y: 325 }, { x: 1150, y: 325 }, C.cap, fadeIn(tLine), 'ported line by line');
+  tbox(1170, 250, 580, 150, 'shared/pmove.js', 'Beastwars', C.cap, fadeIn(tLine));
+  tbox(330, 620, 520, 170, 'YOUR BROWSER', 'Pmove() · predicts you', C.wish, fadeIn(tSame));
+  tbox(1070, 620, 520, 170, 'SERVER', 'Pmove() · the authority', C.add, fadeIn(tSame + 0.4));
+  flow({ x: 1460, y: 410 }, { x: 1330, y: 610 }, C.cap, fadeIn(tSame), null);
+  flow({ x: 1380, y: 410 }, { x: 640, y: 610 }, C.cap, fadeIn(tSame), null);
+  caption('the same code on both ends', tSame + 0.8, s0.end, 930);
+}
+function diagramNet(s0) {
+  chapter(9, 'FAST AND PLAYABLE · NETWORK', s0.start);
+  const P = (w, d) => at('10_net', w, d);
+  const a1 = fadeIn(P('predicted', 1.1)), a2 = fadeIn(P('server', 8.4, 1)), a3 = fadeIn(P('snapshots', 12)), a4 = fadeIn(P('everyone', 17.5));
+  // three lanes: client frames 125 Hz, server ticks ~62 Hz, snapshots ~31 Hz
+  const x0 = 260, x1 = 1660, now = (T * 0.35) % 1;
+  const lane = (y, hz, color, label, a) => {
+    if (a <= 0) return;
+    txt(label, x0 - 20, y, { size: 38, fill: color, align: 'right', alpha: a });
+    line({ x: x0, y }, { x: x1, y }, 'rgba(255,255,255,.25)', 2, a);
+    const n = Math.round(hz * 1.2);
+    for (let i = 0; i <= n; i++) { const x = x0 + ((i / n + now / n * 2) % 1) * (x1 - x0); ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = color; ctx.fillRect(x - 2, y - 14, 4, 28); ctx.restore(); }
+  };
+  lane(300, 125, C.wish, 'YOU · 125/s', a1);
+  lane(470, 62.5, C.add, 'SERVER · ~62/s', a2);
+  lane(640, 31, C.cap, 'SNAPSHOTS · ~31/s', a3);
+  card(260, 730, 'what that buys you', [
+    ['your input → instant: predicted locally with Pmove()', null, a1],
+    ['the server answers → quietly corrected', null, fadeIn(P('corrected', 5.7))],
+    ['binary delta snapshots, players you can\'t see left out', null, a3],
+    ['everyone else: smoothly interpolated between snapshots', null, a4],
+  ], Math.max(a1, 0.001), 1400);
+}
+function diagramHits(s0, st) {
+  chapter(10, 'FAST AND PLAYABLE · HITS & TRANSPORT', s0.start);
+  const tRew = at('11_hits', 'rewinds', 1.8), tBox = at('11_hits', 'hitbox', 5), tUdp = at('11_hits', 'udp', 8.8), tThr = at('11_hits', 'threads', 13.5);
+  // a rewind: ghost boxes along a path, the clock running back
+  const a = fadeIn(tRew);
+  if (a > 0) {
+    for (let i = 0; i < 5; i++) {
+      const x = 360 + i * 120, y = 360 - i * 12;
+      box(x, y, 70, 120, `rgba(79,209,255,${0.12 + i * 0.12})`, a, 'rgba(79,209,255,.8)', 4);
+    }
+    txt('rewind to where you saw them', 600, 540, { size: 42, fill: C.wish, stroke: '#000', sw: 5, alpha: a });
+  }
+  const b = fadeIn(tBox);
+  if (b > 0) {
+    box(1150, 250, 140, 240, 'rgba(255,209,102,.08)', b, C.cap, 2);
+    txt('±15 × ±15', 1220, 520, { size: 36, fill: C.cap, alpha: b });
+    txt('top follows the beast', 1220, 556, { size: 30, fill: C.dim, alpha: b });
+  }
+  tbox(260, 680, 640, 140, 'UDP · WebRTC data channels', 'when the network allows · WebSocket otherwise', C.add, fadeIn(tUdp));
+  const c = fadeIn(tThr);
+  if (c > 0) {
+    tbox(1010, 680, 660, 140, 'room threads', 'arenas spread over worker threads', C.cap, c);
+    for (let i = 0; i < 6; i++) box(1040 + i * 104, 840, 88, 40, i < 4 ? 'rgba(255,209,102,.6)' : 'rgba(255,255,255,.15)', c, null, 6);
+  }
+}
+function diagramRender(s0) {
+  chapter(11, 'FAST AND PLAYABLE · RENDERING', s0.start);
+  const R = (w, d) => at('12_render', w, d);
+  const rows = [
+    ['real Quake III maps, converted for the browser', R('real', 0.9)],
+    ['a BVH over the original brushes: every trace is exact', R('tree', 3.9)],
+    ['PVS: only what you can see is drawn', R('only', 7.3)],
+    ['every shader prepared before the match: no stutter', R('shader', 9.8)],
+    ['resolution adapts to keep frames flowing', R('resolution', 13.5)],
+    ['render cap 60 · 120 · 125 · 144 · 240 · display', R('cap', 17.5)],
+  ];
+  card(250, 220, 'what keeps it smooth', rows.map(([s, t]) => [s, null, fadeIn(t)]), fadeIn(s0.start + 0.4), 1420);
+  // a little BVH tree
+  const tt = fadeIn(R('tree', 3.9));
+  if (tt > 0) {
+    const nodes = [[960, 640], [760, 720], [1160, 720], [660, 800], [860, 800], [1060, 800], [1260, 800]];
+    [[0, 1], [0, 2], [1, 3], [1, 4], [2, 5], [2, 6]].forEach(([i, j]) => line({ x: nodes[i][0], y: nodes[i][1] }, { x: nodes[j][0], y: nodes[j][1] }, C.cap, 3, tt));
+    nodes.forEach(([x, y]) => box(x - 34, y - 20, 68, 40, 'rgba(255,209,102,.3)', tt, C.cap, 6));
+  }
+}
+
+// ---------------------------------------------------------------- driver
+let lastSec = null;
+async function renderFrame(i) {
+  T = i / FPS;
+  const dt = 1 / FPS;
+  const s0 = sections.find((s) => T >= s.start && T < s.end) || sections[sections.length - 1];
+  if (lastSec !== s0.id) { camState.pos = null; lastSec = s0.id; }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  await RENDER[s0.id].call(RENDER, dt, s0);
+  // a soft dip between chapters
+  const into = T - s0.start;
+  if (s0.start > 0 && into < 0.25) fade(0.6 * (1 - into / 0.25));
+  return { section: s0.id, t: T };
+}
+
+await Promise.all(['Russo One', 'Teko', 'Chakra Petch'].flatMap((f) => [document.fonts.load(`700 40px '${f}'`), document.fonts.load(`600 40px '${f}'`)]).map((p) => p.catch(() => {})));
+await document.fonts.load("400 40px 'Russo One'");
+window.trailer = {
+  fps: FPS, duration: TL.duration, frames: Math.round(TL.duration * FPS), renderFrame, events, ready: true,
+  info: { hookShift, freezeIdx, curves: CURVES.map((c) => ({ v: c.v, best: c.best })), jumps: JUMPS.map((j) => ({ msec: j.msec, top: j.top })) },
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beastwars armory</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #16120e; color: #eee; font: 13px system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #labels { position: fixed; inset: 0; pointer-events: none; }
+  #labels div { position: absolute; transform: translate(-50%, 0); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; font-size: 11px; color: #ffc24a; text-shadow: 0 1px 4px #000; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="labels"></div>
+<script type="module">
+// Armory preview: every weapon (top two rows), its ammo pickup (third row)
+// and the rocket / grenade projectiles, slowly turning.
+import * as THREE from 'three';
+import { makeWeapon, makeAmmo, animateWeapon, fireWeapon, bakeRigid, idleParts, itemModel } from './render/weapons.js';
+import { GridLight } from './render/gridlight.js';
+import { Effects } from './render/effects.js';
+import { loadBeastMeshes } from './render/beastmesh.js';
+// the modelled guns (tools/beastparts/guns.py); &old=1: the procedural ones
+if (new URLSearchParams(location.search).get('old') !== '1') await loadBeastMeshes();
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x16120e);
+const cam = new THREE.PerspectiveCamera(32, 1, 1, 2000);
+cam.position.set(0, 30, 380);
+cam.lookAt(0, 0, 0);
+scene.add(new THREE.HemisphereLight(0xfff0dc, 0x3a2a20, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(80, 120, 160); scene.add(sun);
+
+// ?w=rg: one weapon, close up
+const ONLY = new URLSearchParams(location.search).get('w');
+const W = ONLY ? [ONLY] : ['gt', 'mg', 'sg', 'gl', 'rl', 'lg', 'rg', 'pg', 'bfg'];
+const NAMES = { gt: 'Chainsaw', mg: 'Tusker', sg: 'Double Tap', gl: 'Thumper', rl: 'Jaws', lg: 'Stormcaller', rg: 'Longbow', pg: 'Plasma Gun', bfg: 'Greenheart' };
+const items = [];
+const labels = document.getElementById('labels');
+const place = (obj, x, y, text) => {
+  const pivot = new THREE.Group(); pivot.position.set(x, y, 0); pivot.add(obj); scene.add(pivot);
+  const el = document.createElement('div'); el.textContent = text; labels.appendChild(el);
+  items.push({ pivot, obj, el });
+};
+W.forEach((w, i) => {
+  const col = i % 5, row = Math.floor(i / 5);
+  const g = makeWeapon(w);
+  // &drop=1: as a dropped gun / pickup is drawn (render/world.js)
+  if (new URLSearchParams(location.search).get('drop') === '1') { animateWeapon(g, 0, false, 0); bakeRigid(g, idleParts(g)); new GridLight().apply(g); }
+  g.position.x = -6;
+  if (ONLY) { g.position.x = -4; place(g, 0, 0, NAMES[w]); return; }
+  place(g, (col - 2) * 62, 62 - row * 50, NAMES[w]);
+});
+if (ONLY) cam.position.set(0, 10, 62);
+// &guns=1: only the guns, close (no ammo and projectiles)
+const GUNS = new URLSearchParams(location.search).get('guns') === '1';
+if (GUNS) { cam.position.set(0, 18, 190); for (const it of items.splice(W.length)) { it.pivot.removeFromParent(); it.el.remove(); } }
+(ONLY ? [] : W.filter((w) => w !== 'gt')).forEach((w, i) => {
+  const a = makeAmmo(w);
+  place(a, (i - 3.5) * 36, -46, `${NAMES[w]} ammo`);
+});
+const fx = new Effects(scene, cam);
+const rocket = fx.makeRocketModel(); const grenade = fx.makeGrenadeModel();
+if (!ONLY) { place(rocket, -40, -86, 'rocket'); place(grenade, 40, -86, 'grenade'); }
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+let t = 0, last = performance.now();
+// fire every gun in bursts so the shot effects show (flash, smoke, heat, pump, jaw, drum)
+const RATE = { mg: 0.1, sg: 1, gl: 0.8, rl: 0.8, rg: 1.5, pg: 0.1, bfg: 1.5 };
+function tick(dt) {
+  t += dt;
+  for (const it of items) {
+    const id = it.obj.userData.weapon;
+    if (!RATE[id]) continue;
+    it.cool = (it.cool ?? Math.random()) - dt;
+    if (Math.sin(t * 0.8) > -0.2 && it.cool <= 0) { fireWeapon(it.obj); it.cool = RATE[id]; }
+  }
+}
+window.gallery = { step(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) { tick(dt); for (const it of items) animateWeapon(it.obj, dt, Math.sin(t) > 0.3, t); } renderer.render(scene, cam); }, cam };
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  tick(dt);
+  for (const it of items) {
+    it.pivot.rotation.y = Math.sin(t * 0.6 + it.pivot.position.x * 0.01) * 0.9 - 0.3;
+    animateWeapon(it.obj, dt, Math.sin(t) > 0.3, t);
+    const p = it.pivot.position.clone().add(new THREE.Vector3(0, -16, 0)).project(cam);
+    it.el.style.left = `${(p.x * 0.5 + 0.5) * innerWidth}px`;
+    it.el.style.top = `${(-p.y * 0.5 + 0.5) * innerHeight}px`;
+  }
+  renderer.render(scene, cam);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+// &items=1: the pickups and powerup cores instead (render/world.js stands them up)
+if (new URLSearchParams(location.search).get('items') === '1') {
+  for (const it of items.splice(0)) { it.pivot.removeFromParent(); it.el.remove(); }
+  const IDS = ['health5', 'health25', 'health50', 'mega', 'shard', 'armor25', 'armor50', 'armor100', 'quad', 'battlesuit', 'haste', 'invis', 'regen', 'flight',
+    'ammo_mg', 'ammo_sg', 'ammo_gl', 'ammo_rl', 'ammo_lg', 'ammo_rg', 'ammo_pg', 'ammo_bfg'];
+  IDS.forEach((id, i) => {
+    const m = itemModel(id);
+    if (!m) return;
+    const big = i < 14;
+    m.group.scale.setScalar(big ? 1 : 1.6);
+    m.group.rotation.y = -Math.PI / 2 + 0.5; // (their fronts, +x, towards the camera)
+    place(m.group, ((i % 7) - 3) * 52, 60 - Math.floor(i / 7) * 56, id);
+  });
+  cam.position.set(0, 0, 380);
+}
+// (tools/beastparts/shoot.mjs)
+window.settle = (secs = 1) => { window.gallery.step(Math.round(secs * 60)); return true; };
+window.__items = items;
+window.ready = true;
+</script>
+</body>
+</html>

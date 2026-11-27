@@ -1,0 +1,29 @@
+{
+  "name": "beastwars",
+  "version": "0.1.0",
+  "description": "Low-poly animal arena shooter in the browser with Quake 3 movement physics",
+  "type": "module",
+  "private": true,
+  "license": "GPL-2.0-or-later",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test --import ./test/fixtures/arenas.js \"test/*.test.js\"",
+    "coverage": "npx -y c8@10.1.3 --reporter=json --report-dir=.fallow/coverage --temp-directory=.fallow/coverage/tmp npm test && npx fallow health --coverage .fallow/coverage/coverage-final.json"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@fontsource/chakra-petch": "^5.3.0",
+    "@fontsource/russo-one": "^5.3.0",
+    "@fontsource/teko": "^5.3.0",
+    "esbuild": "^0.28.2",
+    "jpeg-js": "^0.4.4",
+    "node-datachannel": "^0.33.4",
+    "three": "^0.186.1",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "meshoptimizer": "^1.3.0"
+  }
+}

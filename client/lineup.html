@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beastwars lineup</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #1c1814; color: #eee; font: 13px system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #labels { position: fixed; inset: 0; pointer-events: none; }
+  #labels div { position: absolute; transform: translate(-50%, 0); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; font-size: 11px; color: #ffc24a; text-shadow: 0 1px 4px #000; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="labels"></div>
+<script type="module">
+// Species lineup: the presets standing side by side, idling with a gun.
+// ?presets=wolf,bear (default: all) &view=front|side|back|angled
+// &move=run (a run in place) &weapon=rl
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { AnimalModel, FUR, RIGID_JOINTS } from './render/models.js';
+RIGID_JOINTS.on = new URLSearchParams(location.search).get('dbg') === 'rigid';
+import { PRESETS, randomAppearance, cardLook } from '/shared/appearance.js';
+import { loadBeastMeshes } from './render/beastmesh.js';
+
+const q = new URLSearchParams(location.search);
+// &random=N: N random mixes instead (every part, colour and slider)
+const RANDOM = Number(q.get('random')) || 0;
+const names = RANDOM ? Array.from({ length: RANDOM }, (_, i) => `#${i}`) : q.get('presets')?.split(',').filter((n) => PRESETS[n]) || Object.keys(PRESETS);
+const VIEW = { front: 0, side: Math.PI / 2, back: Math.PI, angled: Math.PI / 4 }[q.get('view') || 'angled'] ?? Math.PI / 4;
+const MOVE = q.get('move') || 'idle';
+const POSE = q.get('pose');
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.shadowMap.enabled = true;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x24201c);
+const cam = new THREE.PerspectiveCamera(30, 1, 1, 5000);
+cam.up.set(0, 0, 1);
+const controls = new OrbitControls(cam, canvas);
+scene.add(new THREE.HemisphereLight(0xfff0dc, 0x3a2a20, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.7);
+sun.position.set(300, -200, 500);
+sun.castShadow = true;
+Object.assign(sun.shadow.camera, { left: -600, right: 600, top: 300, bottom: -300, far: 2000 });
+sun.shadow.mapSize.set(2048, 2048);
+scene.add(sun);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 1000), new THREE.MeshLambertMaterial({ color: 0x3a342e }));
+floor.position.z = -24;
+floor.receiveShadow = true;
+scene.add(floor);
+
+if (q.get('mesh') !== '0') await loadBeastMeshes();
+if (q.get('fur') === '0') FUR.enabled = false; // (&fur=0: no shells or decorative tufts)
+const SP = 56;
+const actors = names.map((n, i) => {
+  const look = RANDOM ? randomAppearance({ sculpt: 'wonky' }) : q.get('card') ? cardLook(n) : { ...PRESETS[n] }; // (&card=1: with the card's armour)
+  if (q.get('acc')) look.acc = { ...look.acc, armor: q.get('acc') }; // (&acc=mech: armour on everyone)
+  const model = new AnimalModel(look);
+  model.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  model.setWeapon(POSE ? null : q.get('weapon') || 'rl');
+  if (POSE === 'flip' || POSE === 'point') model.extendFinger(1);
+  model.setFurShells(q.get('fur') === '0' ? 0 : 99);
+  if (q.get('smooth') === '1') model.root.traverse((o) => { if (o.isMesh) for (const m of [o.material].flat()) { m.flatShading = false; m.needsUpdate = true; } });
+  model.root.position.set((i - (names.length - 1) / 2) * SP, 0, 0);
+  // facing the camera: the beast looks along +x; the camera sits off its front
+  model.root.rotation.z = -Math.PI / 2 + VIEW;
+  scene.add(model.root);
+  const el = document.createElement('div');
+  el.textContent = n;
+  document.getElementById('labels').appendChild(el);
+  return { model, el };
+});
+const span = Math.max(1, names.length) * SP;
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  cam.aspect = innerWidth / innerHeight;
+  cam.updateProjectionMatrix();
+  // fit the row across and ~96 units of height up (&fit: that height,
+  // &tz: the height looked at; a close-up of a head: &fit=30&tz=28)
+  const t = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+  const fit = Number(q.get('fit')) || 96, tz = Number(q.get('tz') ?? 6);
+  const dist = Math.max(span / 2 / (t * cam.aspect), fit / 2 / t);
+  cam.position.set(0, -dist, tz + 4 + dist * 0.08);
+  controls.target.set(0, 0, tz);
+}
+addEventListener('resize', resize);
+resize();
+
+const ground = () => -24;
+let last = performance.now();
+function step(dt) {
+  for (const a of actors) {
+    // &move=run | strafe (to the right) | diag (forward right) | back | duck
+    const [fs, ss] = { run: [320, 0], strafe: [0, 320], diag: [226, 226], back: [-320, 0] }[MOVE] || [0, 0];
+    a.model.update({
+      dt, speed: Math.hypot(fs, ss), forwardSpeed: fs, sideSpeed: ss, vz: 0, onGround: true, ducked: MOVE === 'duck',
+      pitch: Number(q.get('pitch')) || 0, dead: false, deadTime: 0, firing: false, ground,
+      // &pose=: a victory stage pose (flip, dab, point, bag: squatting)
+      ...(POSE ? { pose: POSE, ducked: POSE === 'bag' } : {}),
+    });
+  }
+}
+const _p = new THREE.Vector3();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  step(dt);
+  controls.update();
+  renderer.render(scene, cam);
+  for (const a of actors) {
+    _p.set(a.model.root.position.x, 0, -34).project(cam);
+    a.el.style.left = `${(_p.x * 0.5 + 0.5) * innerWidth}px`;
+    a.el.style.top = `${(-_p.y * 0.5 + 0.5) * innerHeight}px`;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+// for the screenshot harness: settle the springs, then draw one frame
+window.settle = (secs = 2) => { for (let t = 0; t < secs; t += 1 / 60) step(1 / 60); renderer.render(scene, cam); return true; };
+// per beast: triangles drawn and draw calls (skinned meshes), and the
+// slots still built procedurally
+window.stats = () => actors.map(({ model }) => {
+  let tris = 0, calls = 0;
+  const by = {};
+  model.root.traverse((o) => {
+    if (!o.isMesh || !o.visible || !o.geometry) return;
+    if (o.userData.skin || o.isSkinnedMesh) {
+      const g = o.geometry, n = g.index ? g.index.count : g.attributes.position.count;
+      const dr = g.drawRange.count === Infinity ? n : Math.min(n, g.drawRange.count);
+      tris += dr / 3; calls++;
+      (by[o === model.furMesh ? 'fur' : o === model.cardMesh ? 'cards' : 'body'] ??= 0);
+      by[o === model.furMesh ? 'fur' : o === model.cardMesh ? 'cards' : 'body'] += Math.round(dr / 3);
+    }
+  });
+  return { by, head: model.appearance.head, body: model.appearance.body, legs: model.appearance.legs, ears: model.appearance.ears, tail: model.appearance.tail, tris: Math.round(tris), calls };
+});
+window.__actors = actors;
+// &lod=1: the far versions (one vertex-coloured body, the far gun)
+if (q.get('lod') === '1') for (const a of actors) { a.model.prebuildLod?.(); a.model.setBodyLod(true); a.model.setGunLod(true); }
+// &dbg=nonm: no normal maps (the skin's atlas and detail)
+if (q.get('dbg') === 'nonm') for (const a of actors) a.model.root.traverse((o) => { if (o.isMesh) for (const m of [o.material].flat()) { m.normalMap = null; m.needsUpdate = true; } });
+window.ready = true;
+</script>
+</body>
+</html>

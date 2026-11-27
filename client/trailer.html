@@ -1,0 +1,1264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Beastwars trailer</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+<style>
+  @font-face { font-family: 'Russo One'; src: url('/vendor/fonts/russo-one/files/russo-one-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Chakra Petch'; font-weight: 600; src: url('/vendor/fonts/chakra-petch/files/chakra-petch-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Chakra Petch'; font-weight: 700; src: url('/vendor/fonts/chakra-petch/files/chakra-petch-latin-700-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Teko'; font-weight: 600; src: url('/vendor/fonts/teko/files/teko-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Teko'; font-weight: 700; src: url('/vendor/fonts/teko/files/teko-latin-700-normal.woff2') format('woff2'); }
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  canvas { position: absolute; left: 0; top: 0; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<script type="module">
+// The Beastwars trailer, rendered by the game's own engine one frame at a
+// time (tools/trailer/render.js drives it and screenshots every frame).
+// The timeline (voice-over starts, sections, cue marks on spoken words)
+// comes from tools/trailer/timeline.js, injected as window.TRAILER_TIMELINE
+// and window.TRAILER_WORDS. ?w=&h=&fps= set the frame size and rate.
+//
+// Every section builds its own stage (a real arena with real bots fighting:
+// menubots.js) when it starts, so any time range renders on its own. The
+// fight simulation runs on a seeded random stream of its own; cameras and
+// cosmetic effects use another, so a stage replays identically whatever the
+// camera does (the freeze-frame shot simulates ahead to find its moment).
+import * as THREE from 'three';
+import { loadClientMap } from './mapload.js';
+import { WorldView } from './render/world.js';
+import { updateMaterials } from './render/materials.js';
+import { makeComposer, padLights } from './warmup.js';
+import { MenuBots } from './menubots.js';
+import { DroneCam } from './menucam.js';
+import { AnimalModel, furFromSettings } from './render/models.js';
+import { loadBeastMeshes } from './render/beastmesh.js';
+await loadBeastMeshes(); // (the sculpted parts: before any beast is built)
+import { settings } from './settings.js';
+import { PERF } from './perf.js';
+import { CollisionWorld, boxBrush } from '/shared/collision.js';
+import { randomAppearance, sanitizeAppearance, PARTS } from '/shared/appearance.js';
+import { Pmove, ENTITYNUM_NONE, createPlayerState, createUserCmd, pm_airaccelerate, pm_friction, DEFAULT_SPEED } from '/shared/pmove.js';
+
+const q = new URLSearchParams(location.search);
+const W = Number(q.get('w') || 1920), H = Number(q.get('h') || 1080), FPS = Number(q.get('fps') || 30);
+const S = W / 1920; // overlays are laid out at 1920 x 1080
+const TL = window.TRAILER_TIMELINE, WORDS = window.TRAILER_WORDS || {};
+const M = TL.marks;
+
+// ---------------------------------------------------------------- randomness
+function mulberry(seed) {
+  let st = seed >>> 0 || 1;
+  return () => {
+    st = (st + 0x6d2b79f5) >>> 0;
+    let t = st;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+let rng = mulberry(1234567);
+Math.random = () => rng();
+function withRng(r, fn) { const prev = rng; rng = r; try { return fn(); } finally { rng = prev; } }
+// every method of obj (own and inherited) runs on random stream r
+function isolate(obj, r) {
+  const seen = new Set();
+  for (let p = obj; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+    for (const k of Object.getOwnPropertyNames(p)) {
+      if (k === 'constructor' || seen.has(k)) continue;
+      const d = Object.getOwnPropertyDescriptor(p, k);
+      if (!d || typeof d.value !== 'function') continue;
+      seen.add(k);
+      const fn = d.value;
+      obj[k] = (...args) => withRng(r, () => fn.apply(obj, args));
+    }
+  }
+}
+
+// ---------------------------------------------------------------- renderer
+const canvas = document.getElementById('c'), ov = document.getElementById('ov');
+for (const c of [canvas, ov]) { c.width = W; c.height = H; c.style.width = W + 'px'; c.style.height = H + 'px'; }
+const ctx = ov.getContext('2d');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+PERF.fast = false;
+PERF.lights = 'high';
+PERF.load = 0;
+furFromSettings({ ...settings, fur: true, quality: 'high' }, false);
+
+// ---------------------------------------------------------------- state
+let T = 0; // trailer time (s)
+let timeScale = 1; // the current shot's simulation speed (for the audio mix)
+const events = []; // sounds for the mix: { t, name, gain, ts }
+function cue(name, gain = 1, ts = 1, t = T) { events.push({ t: +t.toFixed(3), name, gain: +gain.toFixed(3), ts: +ts.toFixed(3) }); }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(1 - t, 3));
+const easeIO = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const lerp = (a, b, t) => a + (b - a) * t;
+const since = (t0) => T - t0;
+// a spoken word's time (line id, word prefix, n-th)
+function word(line, w, n = 0) {
+  const vo = TL.vo.find((v) => v.id === line);
+  const list = (WORDS[line]?.words || []).filter((x) => x.w.toLowerCase().replace(/[^a-z0-9]/g, '').startsWith(w));
+  return vo && list[n] ? vo.start + list[n].s : null;
+}
+
+// ---------------------------------------------------------------- stages
+const maps = new Map();
+async function getMap(id) {
+  if (!maps.has(id)) maps.set(id, await loadClientMap(id));
+  return maps.get(id);
+}
+const stages = new Map(); // key -> stage
+async function stage(key, mapId, { bots = 7, seed = 1, presim = 0, sounds = true, fov = 62 } = {}) {
+  if (stages.has(key)) return stages.get(key);
+  const map = await getMap(mapId);
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(fov, W / H, 4, 30000);
+  cam.up.set(0, 0, 1);
+  const view = new WorldView(scene, map);
+  view.renderer = renderer;
+  view.setItems(null);
+  const world = map.world || new CollisionWorld(map.brushes);
+  const st = { key, map, scene, cam, view, world, simRng: mulberry(seed * 7919 + 17), camRng: mulberry(seed * 104729 + 3), time: 0, kills: [], onKill: null, sounds };
+  if (bots) {
+    const audio = {
+      world: null,
+      play: (name, pos) => {
+        if (!st.sounds || !pos) return;
+        const d = Math.hypot(pos[0] - cam.position.x, pos[1] - cam.position.y, pos[2] - cam.position.z);
+        const g = clamp(420 / (d + 140), 0.04, 1);
+        if (g > 0.06) cue(name, g, timeScale);
+      },
+    };
+    st.bots = withRng(st.simRng, () => new MenuBots(scene, cam, map, bots, audio, () => true));
+    // effects, ragdolls and the beasts' own animation draw from a stream of
+    // their own: some of it depends on the camera, and that must not change
+    // what the fight does (the freeze shot replays a fight exactly)
+    st.fxRng = mulberry(seed * 31 + 5);
+    isolate(st.bots.effects, st.fxRng);
+    if (st.bots.effects.ragdolls) isolate(st.bots.effects.ragdolls, st.fxRng);
+    for (const b of st.bots.bots) isolate(b.model, st.fxRng);
+    const hurt = st.bots.hurt.bind(st.bots);
+    st.bots.hurt = (b, dmg, dir, att) => {
+      const was = b.dead;
+      hurt(b, dmg, dir, att);
+      if (!was && b.dead) {
+        const k = { t: T, victim: b, pos: [b.ps.origin[0], b.ps.origin[1], b.ps.origin[2]], attacker: att || null, weapon: att?.weapon || 'rl', gib: b.hp <= -40 || b.gibbed };
+        st.kills.push(k);
+        st.onKill?.(k);
+      }
+    };
+    st.drone = new DroneCam(st.bots.world, cam, st.bots.hotspot);
+  }
+  padLights(scene);
+  st.composer = makeComposer(renderer, scene, cam);
+  st.composer.setSize(W, H);
+  st.composer.bloom.strength = 0.26;
+  stages.set(key, st);
+  const was = st.sounds;
+  st.sounds = false;
+  for (let i = 0; i < Math.round(presim * 60); i++) step(st, 1 / 60, { drone: true });
+  st.sounds = was;
+  return st;
+}
+// the fight (sim stream), then the drone (camera stream)
+function step(st, dt, { drone = true } = {}) {
+  st.time += dt;
+  if (!st.bots) return;
+  withRng(st.simRng, () => st.bots.update(dt));
+  if (drone) withRng(st.camRng, () => st.drone.update(Math.max(dt, 1 / 240), st.bots.action()));
+}
+let shake = 0;
+function render(st, dt) {
+  if (shake > 0.01) {
+    st.cam.position.x += (Math.random() - 0.5) * shake * 9;
+    st.cam.position.y += (Math.random() - 0.5) * shake * 9;
+    st.cam.position.z += (Math.random() - 0.5) * shake * 9;
+    shake *= Math.pow(0.02, dt);
+  }
+  st.cam.updateProjectionMatrix();
+  st.view.update(Math.max(dt, 0), st.cam.position);
+  updateMaterials(st.time);
+  st.composer.render();
+}
+function dispose(st) {
+  st.bots?.dispose();
+  st.view.dispose?.();
+  st.scene.traverse((o) => { if (o.isMesh && o.geometry) o.geometry.dispose?.(); });
+  stages.delete(st.key);
+}
+function keepOnly(keys) { for (const [k, st] of [...stages]) if (!keys.includes(k)) dispose(st); }
+
+// camera helpers
+const _v = new THREE.Vector3();
+function look(cam, pos, at) { cam.position.set(pos[0], pos[1], pos[2]); cam.lookAt(at[0], at[1], at[2]); }
+// a point `radius` out from centre at `angle` (rad), pulled in so a wall never comes between
+function orbitPos(st, c, angle, radius, height) {
+  const want = [c[0] + Math.cos(angle) * radius, c[1] + Math.sin(angle) * radius, c[2] + height];
+  const tr = st.world.trace(c, want, [-8, -8, -8], [8, 8, 8]);
+  const f = tr.startsolid ? 0.3 : Math.max(0.3, tr.fraction * 0.92);
+  return [lerp(c[0], want[0], f), lerp(c[1], want[1], f), lerp(c[2], want[2], f)];
+}
+function project(cam, p) {
+  _v.set(p[0], p[1], p[2]).project(cam);
+  return { x: (_v.x * 0.5 + 0.5) * 1920, y: (-_v.y * 0.5 + 0.5) * 1080, behind: _v.z > 1 };
+}
+
+// ---------------------------------------------------------------- overlay kit (1920 x 1080 units)
+const GOLD = ['#fff3d6', '#ffd166', '#ff7a1a'];
+function txt(s, x, y, { size = 60, font = 'Teko', weight = 700, fill = '#fff', stroke = null, sw = 8, align = 'center', base = 'middle', alpha = 1, rot = 0, scale = 1, shadow = null, spacing = 0, grad = null } = {}) {
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.scale(scale, scale);
+  ctx.font = `${weight} ${size}px '${font}'`;
+  ctx.textAlign = align;
+  ctx.textBaseline = base;
+  if (spacing) ctx.letterSpacing = spacing + 'px';
+  if (shadow) { ctx.shadowColor = shadow; ctx.shadowBlur = size * 0.35; }
+  if (stroke) { ctx.lineJoin = 'round'; ctx.strokeStyle = stroke; ctx.lineWidth = sw; ctx.strokeText(s, 0, 0); }
+  ctx.shadowBlur = 0;
+  if (grad) {
+    const g = ctx.createLinearGradient(0, -size * 0.5, 0, size * 0.5);
+    grad.forEach((c, i) => g.addColorStop(i / (grad.length - 1), c));
+    ctx.fillStyle = g;
+  } else ctx.fillStyle = fill;
+  ctx.fillText(s, 0, 0);
+  ctx.restore();
+}
+// a comic-book sound word: pops in, wobbles, fades
+function comic(word, x, y, t0, { size = 150, color = '#ffe14a', rot = -0.12, dur = 1.0 } = {}) {
+  const t = since(t0);
+  if (t < 0 || t > dur) return;
+  const pop = t < 0.12 ? lerp(0.2, 1.25, t / 0.12) : t < 0.22 ? lerp(1.25, 1, (t - 0.12) / 0.1) : 1 + 0.03 * Math.sin(t * 30);
+  const a = t > dur - 0.2 ? (dur - t) / 0.2 : 1;
+  txt(word, x + 10, y + 12, { size, font: 'Russo One', weight: 400, fill: '#000', alpha: a * 0.65, rot, scale: pop });
+  txt(word, x, y, { size, font: 'Russo One', weight: 400, fill: color, stroke: '#140a04', sw: size * 0.12, alpha: a, rot, scale: pop });
+}
+function logo(x, y, size, alpha = 1, scale = 1) {
+  txt('BEASTWARS', x + 6, y + 10, { size, font: 'Russo One', weight: 400, fill: '#3a1200', alpha: alpha * 0.9, scale });
+  txt('BEASTWARS', x, y, { size, font: 'Russo One', weight: 400, grad: GOLD, alpha, scale, shadow: 'rgba(255,110,20,.7)' });
+}
+function panel(x, y, w, h, fill, alpha = 1, skew = 0) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.moveTo(x + skew, y); ctx.lineTo(x + w + skew, y); ctx.lineTo(x + w - skew, y + h); ctx.lineTo(x - skew, y + h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+function flash(t0, dur = 0.15, color = '255,255,255') {
+  const t = since(t0);
+  if (t < 0 || t > dur) return;
+  ctx.fillStyle = `rgba(${color},${(1 - t / dur) * 0.85})`;
+  ctx.fillRect(0, 0, 1920, 1080);
+}
+function fade(alpha, color = '0,0,0') { if (alpha > 0) { ctx.fillStyle = `rgba(${color},${clamp(alpha, 0, 1)})`; ctx.fillRect(0, 0, 1920, 1080); } }
+function letterbox(f) {
+  if (f <= 0) return;
+  const h = 1080 * 0.105 * f;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 1920, h);
+  ctx.fillRect(0, 1080 - h, 1920, h);
+}
+function bug(label = 'LIVE', color = '#ff3b30') {
+  const on = Math.floor(T * 2) % 2 === 0;
+  // status label first, the channel name after it (measured: labels differ in length)
+  ctx.save(); ctx.font = "600 34px 'Teko'"; const lw = ctx.measureText(label).width, cw = ctx.measureText('BEASTWARS TV').width; ctx.restore();
+  panel(40, 36, 76 + lw + 18 + cw, 54, 'rgba(10,6,4,.72)');
+  ctx.fillStyle = on ? color : 'rgba(255,255,255,.25)';
+  ctx.beginPath(); ctx.arc(68, 63, 10, 0, Math.PI * 2); ctx.fill();
+  txt(label, 90, 65, { size: 34, font: 'Teko', weight: 600, fill: '#fff', align: 'left' });
+  txt('BEASTWARS TV', 90 + lw + 18, 65, { size: 34, font: 'Teko', weight: 600, fill: '#ffd166', align: 'left' });
+}
+// "ROUND 2 · THE TECH" lower third, sliding in and out
+function lowerThird(t0, a, b, dur = 2.6) {
+  const t = since(t0);
+  if (t < 0 || t > dur) return;
+  const k = t < 0.3 ? ease(t / 0.3) : t > dur - 0.3 ? 1 - ease((t - dur + 0.3) / 0.3) : 1;
+  const x = lerp(-900, 80, k);
+  panel(x, 840, 720, 70, '#ff7a1a', 0.95, 14);
+  panel(x + 30, 910, 620, 52, 'rgba(10,6,4,.85)', 0.95, 12);
+  txt(a, x + 40, 877, { size: 64, font: 'Teko', weight: 700, fill: '#1a0c04', align: 'left' });
+  txt(b, x + 54, 938, { size: 38, font: 'Teko', weight: 600, fill: '#ffd166', align: 'left' });
+}
+function caption(s, t0, dur = 1.6, { y = 960, size = 74, color = '#fff' } = {}) {
+  const t = since(t0);
+  if (t < 0 || t > dur) return;
+  const k = t < 0.18 ? ease(t / 0.18) : t > dur - 0.2 ? (dur - t) / 0.2 : 1;
+  ctx.save();
+  ctx.font = `700 ${size}px 'Teko'`;
+  const w = ctx.measureText(s).width + 80;
+  ctx.restore();
+  panel(960 - w / 2, y - size * 0.62, w, size * 1.2, 'rgba(10,6,4,.78)', k, 12);
+  txt(s, 960, y + 4, { size, font: 'Teko', weight: 700, fill: color, alpha: k, scale: lerp(0.9, 1, k) });
+}
+function arrow(a, b, color, width = 8, label = null, ly = 0) {
+  if (a.behind || b.behind) return;
+  // keep the tip (and its label) on screen
+  const lim = (v, lo, hi) => (v < lo ? (lo - a.x) : v > hi ? (hi - a.x) : null);
+  let f = 1;
+  if (b.x > 1560) f = Math.min(f, (1560 - a.x) / (b.x - a.x));
+  if (b.x < 360) f = Math.min(f, (a.x - 360) / (a.x - b.x));
+  if (b.y < 140) f = Math.min(f, (a.y - 140) / (a.y - b.y));
+  if (b.y > 940) f = Math.min(f, (940 - a.y) / (b.y - a.y));
+  if (f < 1 && f > 0) b = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+  void lim;
+  const ang = Math.atan2(b.y - a.y, b.x - a.x), len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len < 12) return;
+  ctx.save();
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round';
+  ctx.shadowColor = color; ctx.shadowBlur = 18;
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x - Math.cos(ang) * 20, b.y - Math.sin(ang) * 20); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(b.x, b.y);
+  ctx.lineTo(b.x - Math.cos(ang - 0.45) * 38, b.y - Math.sin(ang - 0.45) * 38);
+  ctx.lineTo(b.x - Math.cos(ang + 0.45) * 38, b.y - Math.sin(ang + 0.45) * 38);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+  if (label) txt(label, b.x + Math.cos(ang) * 30, b.y + Math.sin(ang) * 30 - 28 + ly, { size: 44, font: 'Teko', weight: 700, fill: color, stroke: '#000', sw: 6, align: Math.cos(ang) >= 0 ? 'left' : 'right' });
+}
+function grain(amount = 0.08, lines = true) {
+  if (lines) {
+    ctx.fillStyle = 'rgba(0,0,0,.22)';
+    for (let y = 0; y < 1080; y += 4) ctx.fillRect(0, y, 1920, 2);
+  }
+  for (let i = 0; i < 900; i++) {
+    const g = Math.random() < 0.5 ? 255 : 0;
+    ctx.fillStyle = `rgba(${g},${g},${g},${amount})`;
+    ctx.fillRect(Math.random() * 1920, Math.random() * 1080, 3, 3);
+  }
+  const v = ctx.createRadialGradient(960, 540, 300, 960, 540, 1150);
+  v.addColorStop(0, 'rgba(0,0,0,0)');
+  v.addColorStop(1, 'rgba(0,0,0,.75)');
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, 1920, 1080);
+}
+function speedLines(intensity) {
+  if (intensity <= 0) return;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255,255,255,${0.12 * intensity})`;
+  for (let i = 0; i < 70; i++) {
+    const a = Math.random() * Math.PI * 2, r0 = 520 + Math.random() * 300, r1 = r0 + 200 + Math.random() * 500;
+    ctx.lineWidth = 1 + Math.random() * 3;
+    ctx.beginPath(); ctx.moveTo(960 + Math.cos(a) * r0, 540 + Math.sin(a) * r0); ctx.lineTo(960 + Math.cos(a) * r1, 540 + Math.sin(a) * r1); ctx.stroke();
+  }
+  ctx.restore();
+}
+function setFilter(f) { if (canvas.style.filter !== f) canvas.style.filter = f; }
+
+// ---------------------------------------------------------------- sections
+const SECTIONS = {};
+const secOf = (id) => TL.sections.find((s) => s.id === id);
+
+// ---- 1. Open: a drone flies through Aerowalk's fight; the title slams in
+SECTIONS.open = {
+  keys: ['aw'],
+  async enter() { this.st = await stage('aw', 'bsp:cpm22:all', { bots: 8, seed: 3, presim: 3 }); this.slammed = false; },
+  frame(dt) {
+    const st = this.st;
+    timeScale = T < M.slam ? 1 : 0.28;
+    step(st, dt * timeScale);
+    if (!this.slammed && T >= M.slam) { this.slammed = true; shake = 1.2; cue('slam', 1); }
+    render(st, dt);
+    setFilter('');
+    bug();
+    comic('FANGS!', 520, 300, word('01_open', 'fangs'), { size: 130, rot: -0.15, dur: 0.9 });
+    comic('ROCKET LAUNCHER!', 1250, 760, word('01_open', 'rocket'), { size: 120, color: '#ff8a3a', rot: 0.08, dur: 1.0 });
+    if (T >= M.slam) {
+      const t = since(M.slam);
+      const s = t < 0.2 ? lerp(2.8, 1, ease(t / 0.2)) : 1 + 0.01 * Math.sin(t * 3);
+      fade(0.35);
+      logo(960, 500, 230, 1, s);
+      txt('THE ANIMAL ARENA SHOOTER', 960, 650, { size: 56, font: 'Chakra Petch', weight: 700, fill: '#fff', alpha: clamp((t - 0.35) / 0.3, 0, 1), spacing: 10, shadow: '#000' });
+      flash(M.slam, 0.18);
+    }
+    fade(1 - T / 0.8);
+  },
+};
+
+// ---- 2. Inspiration: 1999 on a CRT, Blood Run then Wicked
+SECTIONS.inspiration = {
+  keys: ['br', 'wk'],
+  async enter() {
+    this.br = await stage('br', 'bsp:ztn3tourney1:all', { bots: 7, seed: 5, presim: 2 });
+    this.wk = await stage('wk', 'bsp:cpm1a:all', { bots: 7, seed: 6, presim: 2 });
+  },
+  frame(dt) {
+    const st = T < M.wicked ? this.br : this.wk;
+    timeScale = 0.85;
+    step(st, dt * timeScale);
+    render(st, dt);
+    setFilter('sepia(.55) saturate(.75) contrast(1.18) brightness(.92)');
+    grain(0.09);
+    const s0 = secOf('inspiration').start;
+    txt('1999', 120, 170, { size: 170, font: 'Russo One', weight: 400, fill: '#ffd166', align: 'left', alpha: ease(since(s0) / 0.4), shadow: '#000' });
+    txt('QUAKE III ARENA', 126, 270, { size: 60, font: 'Teko', weight: 700, fill: '#fff', align: 'left', alpha: ease(since(s0 + 0.3) / 0.4), spacing: 6 });
+    txt('▶ PLAY   DEC 02 1999   23:59', 1800, 80, { size: 40, font: 'Teko', weight: 600, fill: '#e8ffe8', align: 'right' });
+    comic('ROCKET JUMPS!', 1300, 420, M.rocketjumps, { size: 120, rot: -0.1, dur: 0.75 });
+    comic('RAILGUNS!', 600, 640, M.railguns, { size: 130, color: '#7fe3ff', rot: 0.1, dur: 0.9 });
+    comic('DIAL-UP! 56K', 1250, 760, M.dialup, { size: 110, color: '#c6ff6a', rot: -0.06, dur: 1.2 });
+    lowerThird(s0 + 0.2, 'ROUND 1', 'THE INSPIRATION');
+    flash(M.wicked, 0.12);
+  },
+};
+
+// ---- 3. Homage: the Norwegian Quake 3 Arena League
+function nq3alLogo(cx, cy, k, t) {
+  // the orange field
+  const bw = 1500 * ease(k), bh = 470;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.02);
+  const g = ctx.createLinearGradient(0, -bh / 2, 0, bh / 2);
+  g.addColorStop(0, '#ffb12c'); g.addColorStop(1, '#f39512');
+  ctx.fillStyle = g;
+  ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+  ctx.restore();
+  if (k < 0.6) return;
+  const a = clamp((k - 0.6) / 0.4, 0, 1);
+  const RED = '#d4141c', BLUE = '#1f6fe0', WHITE = '#ffffff';
+  const spaced = (s, colors, y, size) => {
+    const n = s.length, step = 1180 / (n - 1);
+    for (let i = 0; i < n; i++) {
+      const d = clamp((t - 0.25 - i * 0.04) / 0.25, 0, 1);
+      txt(s[i], cx - 590 + i * step, y - (1 - ease(d)) * 40, { size, font: 'Russo One', weight: 400, fill: colors(i), stroke: '#3a1600', sw: 5, alpha: a * d });
+    }
+  };
+  spaced('NORWEGIAN', (i) => (i < 3 ? RED : i < 6 ? WHITE : BLUE), cy - 160, 72);
+  const s = 1 + 0.02 * Math.sin(t * 2);
+  txt('QUAKE', cx - 200, cy + 10, { size: 190, font: 'Russo One', weight: 400, fill: RED, stroke: '#4a0004', sw: 10, align: 'right', alpha: a, scale: s });
+  txt('3', cx, cy + 20, { size: 330, font: 'Russo One', weight: 400, fill: WHITE, stroke: '#5a5a5a', sw: 10, alpha: a, scale: s, shadow: 'rgba(0,0,0,.4)' });
+  txt('ARENA', cx + 200, cy + 10, { size: 190, font: 'Russo One', weight: 400, fill: BLUE, stroke: '#001a4a', sw: 10, align: 'left', alpha: a, scale: s });
+  spaced('LEAGUE', (i) => (i < 3 ? RED : BLUE), cy + 175, 72);
+}
+SECTIONS.nq3al = {
+  keys: ['wk'],
+  async enter() { this.st = await stage('wk', 'bsp:cpm1a:all', { bots: 7, seed: 6, presim: 2 }); },
+  frame(dt) {
+    const st = this.st;
+    timeScale = 0.5;
+    step(st, dt * timeScale);
+    render(st, dt);
+    setFilter('blur(7px) brightness(.42) saturate(.6)');
+    const s0 = secOf('nq3al').start;
+    const k = clamp(since(s0 + 0.15) / 0.5, 0, 1);
+    nq3alLogo(960, 470, k, since(s0));
+    txt('A SALUTE TO THE LEGENDS', 960, 110, { size: 58, font: 'Teko', weight: 700, fill: '#ffd166', alpha: ease(since(s0 + 0.6) / 0.4), spacing: 8 });
+    // the facts, as the league's own people tell them
+    const fk = ease(since(s0 + 1.4) / 0.4);
+    txt('NORWEGIAN QUAKE LEAGUE · NQL · 2000–2006', 960, 182, { size: 50, font: 'Teko', weight: 700, fill: '#fff', alpha: fk, spacing: 4 });
+    if (T < M.takk) txt('DUEL · TDM · 4V4 — ON NORWEGIAN SERVERS', 960, 860, { size: 62, font: 'Teko', weight: 700, fill: '#fff', stroke: '#000', sw: 6, alpha: ease(since(s0 + 2.2) / 0.4), spacing: 3 });
+    if (T >= M.takk) {
+      const t = since(M.takk);
+      txt('TAKK FOR ALT!', 960, 870, { size: 150, font: 'Russo One', weight: 400, fill: '#fff', stroke: '#c2360a', sw: 10, scale: t < 0.15 ? lerp(1.6, 1, ease(t / 0.15)) : 1, shadow: 'rgba(255,120,30,.8)' });
+      txt('DUEL · TDM · 4V4 — ON NORWEGIAN SERVERS', 960, 980, { size: 46, font: 'Teko', weight: 600, fill: '#ffd166', alpha: clamp((t - 0.4) / 0.3, 0, 1), spacing: 6 });
+    }
+    flash(s0, 0.12);
+  },
+};
+
+// ---- 4. FREEZE: a strafe jump, stopped mid-air, explained
+const PMOVE_C = [
+  'static void PM_Accelerate( vec3_t wishdir,',
+  '        float wishspeed, float accel ) {',
+  '  currentspeed = DotProduct(pm->ps->velocity, wishdir);',
+  '  addspeed = wishspeed - currentspeed;',
+  '  if (addspeed <= 0) return;',
+  '  accelspeed = accel*pml.frametime*wishspeed;',
+  '  if (accelspeed > addspeed) accelspeed = addspeed;',
+  '  for (i=0 ; i<3 ; i++)',
+  '    pm->ps->velocity[i] += accelspeed*wishdir[i];',
+  '}',
+];
+let PMOVE_JS = [];
+// A bunny-hop run through the real Pmove on an endless flat floor: forward +
+// strafe held, the view turned every 8 ms frame so the wish direction sits at
+// the angle where v · wishdir = 320 − accel (the most speed a frame can add),
+// jump held while falling so it fires on the landing frame. `late` waits that
+// many frames on the ground first, so friction gets its bite. Returns a record
+// of every frame.
+function bhopSim(late = 0, frames = 460) {
+  const world = new CollisionWorld([boxBrush([-1e6, -1e6, -64], [1e6, 1e6, 0])]);
+  const ps = createPlayerState();
+  ps.origin = [0, 0, 24.125];
+  ps.velocity = [DEFAULT_SPEED, 0, 0];
+  const cmd = createUserCmd();
+  cmd.forwardmove = 127;
+  const out = [];
+  let side = -1, hop = 1, onFor = 0;
+  const acc = pm_airaccelerate * 0.008 * DEFAULT_SPEED; // accelspeed in the air: 1 x 8 ms x 320
+  for (let i = 0; i < frames; i++) {
+    const v = [...ps.velocity], sp = Math.hypot(v[0], v[1]), va = Math.atan2(v[1], v[0]);
+    const th = Math.acos(Math.min(1, (DEFAULT_SPEED - acc) / Math.max(sp, DEFAULT_SPEED)));
+    const wa = va + side * th;
+    cmd.angles[1] = (wa - side * Math.PI / 4) * 180 / Math.PI;
+    cmd.rightmove = side < 0 ? 127 : -127;
+    const ground = ps.groundEntityNum !== ENTITYNUM_NONE;
+    onFor = ground ? onFor + 1 : 0;
+    cmd.upmove = i === 0 || (!late && v[2] < 0) || (ground && onFor > late) ? 127 : 0;
+    const proj = v[0] * Math.cos(wa) + v[1] * Math.sin(wa);
+    cmd.serverTime = ps.commandTime + 8;
+    Pmove({ ps, cmd, world });
+    const nv = ps.velocity, nsp = Math.hypot(nv[0], nv[1]);
+    const jumped = nv[2] > 200 && v[2] <= 0 && i > 0;
+    if (jumped) { hop++; side = -side; }
+    out.push({ i, sp: nsp, prev: sp, va, th, side, proj, onGround: ground, jumped, hop });
+  }
+  return { frames: out, acc };
+}
+SECTIONS.freeze = {
+  keys: ['fz'],
+  async enter() {
+    const map = 'bsp:beastwars1on1_1:all', seed = 21, frames = Math.round((M.freeze - secOf('freeze').start) * FPS);
+    // the bots' route graph is cached per map: finish it first, so the dry
+    // run and the real run both start with it ready (and route the same)
+    const warm = await stage('fz-warm', map, { bots: 8, seed: 2, sounds: false }); // (same beasts: their models' first build draws random numbers too)
+    while (!warm.bots.nav.ready) warm.bots.nav.step(200);
+    dispose(warm);
+    // dry run: simulate until a beast is strafe-jumping fast through the air
+    const probe = await stage('fz-probe', map, { bots: 8, seed, sounds: false });
+    // (and not in the smoke of a fresh explosion: it would hide the beast)
+    const blasts = [];
+    const explode = probe.bots.explode.bind(probe.bots);
+    probe.bots.explode = (m, pos) => { blasts.push({ t: probe.time, pos: [...pos] }); explode(m, pos); };
+    const smoky = (o) => blasts.some((x) => probe.time - x.t < 2 && Math.hypot(x.pos[0] - o[0], x.pos[1] - o[1], x.pos[2] - o[2]) < 500);
+    let found = null;
+    for (let i = 0; i < FPS * 40 && !found; i++) {
+      step(probe, 1 / FPS, { drone: false });
+      if (i < frames + FPS) continue;
+      for (const b of probe.bots.bots) {
+        const v = b.ps.velocity, hs = Math.hypot(v[0], v[1]);
+        if (!b.dead && b.ps.groundEntityNum === ENTITYNUM_NONE && hs > 400 && v[2] > 40 && (b.cmd.forwardmove || b.cmd.rightmove) && !smoky(b.ps.origin)) { found = { i, id: b.id }; break; }
+      }
+    }
+    dispose(probe);
+    if (!found) found = { i: FPS * 6, id: 0 };
+    // the real run: the same fight, up to a moment before that
+    this.st = await stage('fz', map, { bots: 8, seed, sounds: false });
+    for (let i = 0; i < found.i + 1 - frames; i++) step(this.st, 1 / FPS, { drone: false });
+    this.st.sounds = true;
+    this.bot = this.st.bots.bots[found.id];
+    this.frozen = false;
+    this.camAng = null;
+    this.hop = bhopSim(0);
+    this.late = bhopSim(6);
+    try {
+      const src = await (await fetch('/shared/pmove.js')).text();
+      const m = src.match(/  accelerate\(wishdir, wishspeed, accel\) \{[\s\S]*?\n  \}/);
+      PMOVE_JS = m ? m[0].split('\n').map((l) => l.replace(/^  /, '')) : [];
+    } catch { PMOVE_JS = []; }
+  },
+  frame(dt) {
+    const st = this.st, b = this.bot;
+    const freezeT = M.freeze, thawT = M.b_end + 0.1;
+    if (T < freezeT) timeScale = 1;
+    else if (T < thawT) timeScale = 0;
+    else timeScale = clamp(ease((T - thawT) / 0.6), 0.02, 1);
+    if (!this.frozen && T >= freezeT) {
+      this.frozen = true; shake = 0.6; cue('freeze', 1);
+      // the moment: what the beast is doing, and where it's going if it holds its keys
+      this.ps = structuredClone(b.ps);
+      this.cmd = structuredClone(b.cmd);
+      const ps = structuredClone(b.ps), cmd = structuredClone(b.cmd);
+      this.path = [];
+      for (let k = 0; k < 110; k++) {
+        cmd.serverTime = ps.commandTime + 8;
+        Pmove({ ps, cmd, world: st.bots.world });
+        if (k % 4 === 3) this.path.push([ps.origin[0], ps.origin[1], ps.origin[2]]);
+      }
+    }
+    if (T >= thawT && !this.thawed) { this.thawed = true; cue('whoosh', 1); }
+    step(st, dt * timeScale, { drone: false });
+    // camera: chase behind it, then orbit the frozen moment, then chase again
+    const o = b.ps.origin, v = b.ps.velocity, hs = Math.hypot(v[0], v[1]) || 1;
+    const c = [o[0], o[1], o[2] + 12];
+    const chase = Math.atan2(-v[1], -v[0]);
+    if (this.camAng == null) this.camAng = chase;
+    const orbit = T >= freezeT && T < thawT + 0.4;
+    const vAng0 = Math.atan2(v[1], v[0]);
+    const tgtAng = !orbit ? chase : T >= M.b_trick - 0.6 && T < thawT ? vAng0 + Math.PI / 2 + 0.35 + (T - M.b_trick) * 0.015 : chase + 0.9 + (T - freezeT) * 0.16;
+    this.camAng += Math.atan2(Math.sin(tgtAng - this.camAng), Math.cos(tgtAng - this.camAng)) * (1 - Math.pow(0.02, dt));
+    const r = orbit ? 175 : 190, h = orbit ? 40 : 60;
+    look(st.cam, orbitPos(st, c, this.camAng, r, h), c);
+    st.cam.fov = orbit ? 58 : 66;
+    // the lesson: the beast slides to the left third, the diagram takes the right
+    const lk = T >= M.b_trick && T < thawT ? ease((T - M.b_trick) / 0.6) : T >= thawT ? 1 - ease((T - thawT) / 0.4) : 0;
+    if (lk > 0.001) st.cam.setViewOffset(W, H, W * 0.2 * lk, 0, W, H); else st.cam.clearViewOffset();
+    render(st, dt);
+    const frozen = T >= freezeT && T < thawT;
+    setFilter(frozen ? 'saturate(.35) contrast(1.12) brightness(.95) hue-rotate(-8deg)' : '');
+    if (frozen) { ctx.fillStyle = 'rgba(80,160,255,.10)'; ctx.fillRect(0, 0, 1920, 1080); }
+    bug(frozen ? 'PAUSED' : 'LIVE', frozen ? '#4fc3ff' : '#ff3b30');
+    if (T >= freezeT) {
+      comic('FREEZE!', 960, 300, freezeT, { size: 190, color: '#bfe8ff', rot: -0.06, dur: 1.1 });
+      flash(freezeT, 0.14, '200,235,255');
+    }
+    if (frozen && this.ps) {
+      const ps = this.ps, cmd = this.cmd;
+      const p0 = project(st.cam, [ps.origin[0], ps.origin[1], ps.origin[2] + 8]);
+      const sp = Math.hypot(ps.velocity[0], ps.velocity[1]);
+      const lesson = T >= M.b_trick ? this.hopAt(T) : null;
+      const vAng = Math.atan2(ps.velocity[1], ps.velocity[0]);
+      if (T > freezeT + 0.5) {
+        const k = ease((T - freezeT - 0.5) / 0.4);
+        // in the lesson the arrow carries the simulated speed: it grows hop by hop
+        const len = (lesson ? lesson.f.sp * 0.2 : sp * 0.32) * k;
+        const tip = project(st.cam, lesson ? [ps.origin[0] + Math.cos(vAng) * len, ps.origin[1] + Math.sin(vAng) * len, ps.origin[2] + 8]
+          : [ps.origin[0] + ps.velocity[0] * 0.32 * k, ps.origin[1] + ps.velocity[1] * 0.32 * k, ps.origin[2] + 8 + ps.velocity[2] * 0.1 * k]);
+        arrow(p0, tip, '#ffd166', 9, `VELOCITY ${Math.round(lesson ? lesson.f.sp : sp)} UPS`);
+        this.vtip = tip;
+      }
+      if (T > freezeT + 0.7) {
+        const yaw = cmd.angles[1] * Math.PI / 180;
+        const fwd = [Math.cos(yaw), Math.sin(yaw)], right = [Math.sin(yaw), -Math.cos(yaw)];
+        let wx = fwd[0] * cmd.forwardmove + right[0] * cmd.rightmove, wy = fwd[1] * cmd.forwardmove + right[1] * cmd.rightmove;
+        let wl = Math.hypot(wx, wy);
+        if (!wl) { wx = Math.cos(vAng - 0.6); wy = Math.sin(vAng - 0.6); wl = 1; } // (no keys held: the classic strafe angle)
+        wx /= wl; wy /= wl;
+        if (lesson) { const a = vAng + lesson.f.side * lesson.f.th; wx = Math.cos(a); wy = Math.sin(a); }
+        const k = ease((T - freezeT - 0.7) / 0.4);
+        const wlen = (lesson ? DEFAULT_SPEED * 0.2 : 120) * k;
+        const tip = project(st.cam, [ps.origin[0] + wx * wlen, ps.origin[1] + wy * wlen, ps.origin[2] + 8]);
+        // (its label goes on the side away from the velocity's label)
+        const above = this.vtip && tip.y < this.vtip.y - 4;
+        arrow(p0, tip, '#4fe3ff', 8, 'WISH DIRECTION', above ? -36 : 62);
+        const ang = Math.acos(clamp((wx * ps.velocity[0] + wy * ps.velocity[1]) / (sp || 1), -1, 1)) * 180 / Math.PI;
+        if (ang < 90 && ang >= 3 && !lesson) txt(`${Math.round(ang)}° OFF YOUR VELOCITY = MORE SPEED`, 960, 1000, { size: 54, font: 'Teko', weight: 700, fill: '#4fe3ff', stroke: '#000', sw: 6, alpha: k });
+      }
+      if (T > M.movement && this.path) {
+        const n = Math.floor(this.path.length * ease((T - M.movement) / 1.0));
+        for (let i = 0; i < n; i++) {
+          const p = project(st.cam, this.path[i]);
+          if (p.behind) continue;
+          ctx.fillStyle = `rgba(255,255,255,${0.9 - i / this.path.length * 0.6})`;
+          ctx.beginPath(); ctx.arc(p.x, p.y, 9 - i * 0.2, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      // ported line by line: Quake 3's C beside our JavaScript
+      if (T > M.ported && T < M.fps125 + 0.1) {
+        const t = T - M.ported, k = ease(t / 0.35) * (T > M.fps125 - 0.25 ? 1 - ease((T - M.fps125 + 0.25) / 0.3) : 1);
+        const codePanel = (x, title, lines, color) => {
+          panel(x, 150, 820, 470, 'rgba(8,10,14,.9)', k);
+          txt(title, x + 24, 190, { size: 40, font: 'Teko', weight: 700, fill: color, align: 'left', alpha: k });
+          ctx.save(); ctx.globalAlpha = k; ctx.font = "600 21px 'Chakra Petch'"; ctx.fillStyle = '#d8e0ea';
+          lines.slice(0, 14).forEach((l, i) => ctx.fillText(l, x + 26, 240 + i * 27));
+          ctx.restore();
+        };
+        codePanel(lerp(-900, 70, k), 'bg_pmove.c  ·  QUAKE III (1999)', PMOVE_C, '#ff7a1a');
+        codePanel(lerp(1920, 1030, k), 'shared/pmove.js  ·  BEASTWARS', PMOVE_JS.length ? PMOVE_JS : PMOVE_C, '#4fe3ff');
+        txt('PORTED LINE BY LINE', 960, 690, { size: 96, font: 'Russo One', weight: 400, fill: '#fff', stroke: '#000', sw: 8, alpha: k });
+      }
+      if (T > M.fps125 && T < M.b_trick + 0.3) {
+        const t = T - M.fps125, ko = T > M.b_trick ? 1 - (T - M.b_trick) / 0.3 : 1;
+        ctx.save(); ctx.globalAlpha = clamp(ko, 0, 1);
+        txt('125', 1560, 380, { size: 260, font: 'Russo One', weight: 400, grad: GOLD, scale: t < 0.15 ? lerp(1.8, 1, ease(t / 0.15)) : 1, shadow: 'rgba(255,110,20,.7)' });
+        txt('FPS PHYSICS · 8 MS A FRAME', 1560, 520, { size: 50, font: 'Teko', weight: 700, fill: '#fff', alpha: clamp((t - 0.2) / 0.3, 0, 1) });
+        txt('THE CLASSIC 125 FPS JUMP', 1560, 575, { size: 42, font: 'Teko', weight: 600, fill: '#ffd166', alpha: clamp((t - 0.6) / 0.3, 0, 1) });
+        ctx.restore();
+      }
+      if (lesson) this.lessonPanel(lesson);
+    }
+    if (T >= thawT) comic('WHOOSH!', 1300, 380, thawT, { size: 170, color: '#ffe14a', rot: 0.1, dur: 0.9 });
+    lowerThird(M.freeze + 1.4, 'ROUND 2', 'THE TECH', 2.4);
+  },
+  // which simulated frame the lesson shows at time t: one 8 ms step at a
+  // time at first, a hold on the landing, then whole hops flying by
+  hopAt(t) {
+    const F = this.hop.frames, land = F.findIndex((f) => f.jumped);
+    const land2 = F.findIndex((f, i) => i > land && f.jumped);
+    const keys = [[M.b_trick, 0], [M.b_turn, 0], [M.b_turn + 1.5, 6], [M.b_land - 0.15, land - 1], [M.b_land + 0.25, land - 1],
+      [M.b_jump + 0.2, land], [M.b_friction + 0.9, land + 4], [M.b_hop, land2], [M.b_end, F.length - 1]];
+    let k = 0;
+    while (k < keys.length - 2 && t >= keys[k + 1][0]) k++;
+    const [t0, f0] = keys[k], [t1, f1] = keys[k + 1];
+    const i = Math.max(0, Math.min(F.length - 1, Math.floor(f0 + (f1 - f0) * clamp((t - t0) / Math.max(1e-3, t1 - t0), 0, 1))));
+    return { i, f: F[i], land };
+  },
+  lessonPanel({ i, f, land }) {
+    const F = this.hop.frames, L = this.late.frames, acc = this.hop.acc;
+    const k = ease((T - M.b_trick) / 0.5), x0 = lerp(1920, 1000, k), y0 = 96, w = 880;
+    panel(x0, y0, w, 880, 'rgba(8,10,14,.9)', 1);
+    txt('THE BUNNY HOP', x0 + 30, y0 + 46, { size: 58, font: 'Teko', weight: 700, fill: '#ffd166', align: 'left' });
+    txt(`HOP ${f.hop} · FRAME ${i + 1} · ${((i + 1) * 8 / 1000).toFixed(3)} S`, x0 + w - 30, y0 + 46, { size: 40, font: 'Teko', weight: 600, fill: '#cfd8e3', align: 'right' });
+    // ---- the vectors from above: velocity along x, the wish direction θ off it
+    const ox = x0 + 70, oy = y0 + 400, sc = 0.84;
+    const vLen = f.prev * sc, th = f.th, gain = f.sp - f.prev;
+    const hs = F.slice(0, i + 1).findLastIndex((q) => q.jumped), hopStart = hs >= 0 ? F[hs].sp : F[0].prev; // (velocities snap to whole numbers each frame, as in Q3: single frames can show +0)
+    const wishLen = DEFAULT_SPEED * sc * ease((T - M.b_trick - 0.3) / 0.6);
+    // the last frames' velocities, fading: the line growing
+    for (let b = 12; b >= 1; b--) {
+      const g = F[Math.max(0, i - b * 3)];
+      ctx.strokeStyle = `rgba(255,209,102,${0.05 + 0.03 * (12 - b)})`;
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + g.sp * sc, oy); ctx.stroke();
+    }
+    arrow({ x: ox, y: oy }, { x: ox + vLen, y: oy }, '#ffd166', 10, null);
+    txt(`VELOCITY  ${f.prev.toFixed(0)} UPS`, ox + vLen - 10, oy + 48, { size: 42, font: 'Teko', weight: 700, fill: '#ffd166', align: 'right' });
+    const wx = Math.cos(th), wy = -Math.sin(th);
+    const wishCap = Math.min(1, 250 / Math.max(1, Math.sin(th) * DEFAULT_SPEED * sc)); // (keep it below the title)
+    arrow({ x: ox, y: oy }, { x: ox + wx * wishLen * wishCap, y: oy + wy * wishLen * wishCap }, '#4fe3ff', 8, null);
+    const deg = th * 180 / Math.PI;
+    txt(`WISH · ${DEFAULT_SPEED} UPS · ${deg < 10 ? deg.toFixed(1) : Math.round(deg)}° OFF`, ox + 20, oy + wy * wishLen * wishCap - 30, { size: 40, font: 'Teko', weight: 700, fill: '#4fe3ff', align: 'left' });
+    // the projection: v · wishdir, dropped from the velocity's tip onto the wish line
+    const pj = f.proj * sc * wishCap, px = ox + wx * pj, py = oy + wy * pj;
+    ctx.save(); ctx.setLineDash([10, 8]); ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(ox + vLen, oy); ctx.lineTo(px, py); ctx.stroke(); ctx.restore();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, 7, 0, Math.PI * 2); ctx.fill();
+    // what this frame adds, on the velocity's tip (drawn 20x so it shows)
+    if (!f.onGround) {
+      const ax = Math.cos(th) * acc * 20 * sc, ay = -Math.sin(th) * acc * 20 * sc;
+      arrow({ x: ox + vLen, y: oy }, { x: ox + vLen + ax, y: oy + ay }, '#8dff7a', 6, null);
+      txt('+ ACCEL ×20', ox + vLen + ax + 8, oy + ay - 18, { size: 32, font: 'Teko', weight: 700, fill: '#8dff7a', align: 'left' });
+    }
+    // ---- the maths, with this frame's numbers
+    const lines = [
+      [`currentspeed = v · wishdir = ${f.proj.toFixed(2)}`, '#fff'],
+      [`addspeed = ${DEFAULT_SPEED} − ${f.proj.toFixed(2)} = ${(DEFAULT_SPEED - f.proj).toFixed(2)}  > 0 → speed it up`, '#fff'],
+      [`accelspeed = ${pm_airaccelerate} × 0.008 × ${DEFAULT_SPEED} = ${acc.toFixed(2)} UPS`, '#8dff7a'],
+      [f.onGround ? 'ON THE GROUND THIS FRAME → JUMP' : `this frame: ${f.prev.toFixed(1)} → ${f.sp.toFixed(1)} UPS (${gain >= 0 ? '+' : ''}${gain.toFixed(1)}) · this hop so far: +${Math.round(f.sp - hopStart)} UPS`, f.onGround ? '#8dff7a' : '#ffd166'],
+    ];
+    lines.forEach(([l, c], j) => txt(l, x0 + 34, y0 + 520 + j * 42, { size: 38, font: 'Teko', weight: 600, fill: c, align: 'left' }));
+    // ---- the speed graph: jumping on the landing frame vs six frames late
+    const gx = x0 + 70, gy = y0 + 850, gw = w - 110, gh = 130, n = F.length;
+    const smin = 300, smax = Math.max(...F.map((q) => q.sp)) + 20;
+    const X = (j) => gx + (j / (n - 1)) * gw, Y = (v) => gy - ((v - smin) / (smax - smin)) * gh;
+    ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(gx, gy - gh); ctx.lineTo(gx, gy); ctx.lineTo(gx + gw, gy); ctx.stroke();
+    txt('SPEED', gx - 12, gy - gh + 10, { size: 30, font: 'Teko', weight: 600, fill: '#cfd8e3', align: 'right' });
+    if (T > M.b_land) {
+      ctx.save(); ctx.setLineDash([8, 6]); ctx.strokeStyle = '#ff6b6b'; ctx.lineWidth = 4; ctx.beginPath();
+      for (let j = 0; j <= i; j++) { if (j) ctx.lineTo(X(j), Y(L[j].sp)); else ctx.moveTo(X(j), Y(L[j].sp)); }
+      ctx.stroke(); ctx.restore();
+    }
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 5; ctx.beginPath();
+    for (let j = 0; j <= i; j++) { if (j) ctx.lineTo(X(j), Y(F[j].sp)); else ctx.moveTo(X(j), Y(F[j].sp)); }
+    ctx.stroke();
+    F.forEach((q, j) => { if (q.jumped && j <= i) { ctx.fillStyle = '#8dff7a'; ctx.beginPath(); ctx.arc(X(j), Y(q.sp), 7, 0, Math.PI * 2); ctx.fill(); } });
+    txt(`${Math.round(f.sp)} UPS`, Math.min(X(i) + 10, gx + gw - 140), Y(f.sp) - 26, { size: 40, font: 'Russo One', weight: 400, fill: '#ffd166', align: 'left', stroke: '#000', sw: 5 });
+    if (T > M.b_land) txt('JUMP 6 FRAMES LATE', gx + gw, gy - 18, { size: 32, font: 'Teko', weight: 700, fill: '#ff6b6b', align: 'right' });
+    // ---- the landing: jump on the same frame, friction never runs
+    if (T > M.b_jump && T < M.b_hop + 0.4) {
+      const a = clamp((T - M.b_jump) / 0.2, 0, 1) * (T > M.b_hop ? 1 - (T - M.b_hop) / 0.4 : 1);
+      const lost = L[land - 1].sp - L[land + 5].sp;
+      panel(x0 + 40, y0 + 80, 560, 150, 'rgba(20,60,24,.95)', a, 10);
+      txt('LANDED → JUMP, SAME FRAME', x0 + 60, y0 + 130, { size: 46, font: 'Teko', weight: 700, fill: '#8dff7a', align: 'left', alpha: a });
+      txt(`FRICTION SKIPPED · pm_friction ${pm_friction} NEVER RUNS`, x0 + 60, y0 + 180, { size: 34, font: 'Teko', weight: 600, fill: '#fff', align: 'left', alpha: a });
+      if (T > M.b_friction) txt(`jump 6 frames late: −${Math.round(lost)} UPS to friction`, x0 + 60, y0 + 222, { size: 34, font: 'Teko', weight: 700, fill: '#ff6b6b', align: 'left', alpha: a });
+      comic('HOP!', x0 + w - 150, y0 + 170, M.b_jump, { size: 120, color: '#8dff7a', rot: 0.08, dur: 1.0 });
+    }
+    if (T > M.b_hop) {
+      comic('TURN!', x0 + w - 190, y0 + 180, M.b_hop + 0.35, { size: 110, color: '#4fe3ff', rot: -0.06, dur: 0.6 });
+      comic('HOP!', x0 + w - 160, y0 + 190, M.b_hop + 0.75, { size: 120, color: '#8dff7a', rot: 0.08, dur: 0.6 });
+      if (T > M.b_faster) {
+        const a = clamp((T - M.b_faster) / 0.2, 0, 1);
+        txt(`${DEFAULT_SPEED} → ${Math.round(f.sp)} UPS`, 500, 990, { size: 92, font: 'Russo One', weight: 400, grad: GOLD, alpha: a, stroke: '#3a1200', sw: 8, shadow: 'rgba(255,110,20,.7)' });
+      }
+    }
+  },
+};
+
+// ---- 5. Real Q3 maps: fly-overs, a jump pad, a teleporter
+function flyPath(st, seed) {
+  const r = mulberry(seed);
+  const pts = [...st.map.spawns.map((s) => s.origin), ...st.map.items.map((i) => i.origin)];
+  let best = null;
+  for (let k = 0; k < 400; k++) {
+    const a = pts[Math.floor(r() * pts.length)], b = pts[Math.floor(r() * pts.length)];
+    const A = [a[0], a[1], a[2] + 110], B = [b[0], b[1], b[2] + 70];
+    const d = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    if (d < 500 || d > 1500) continue;
+    if (st.world.trace(A, B, [-12, -12, -12], [12, 12, 12]).fraction < 1) continue;
+    const score = d + (A[2] - B[2]) * 0.5;
+    if (!best || score > best.score) best = { A, B, score };
+  }
+  return best || { A: [0, 0, 200], B: [400, 0, 150] };
+}
+function boxCenter(b) { return [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2]; }
+SECTIONS.maps = {
+  keys: ['m1', 'm2', 'm3', 'm4', 'm5'],
+  async enter() {
+    this.cuts = [
+      { t: secOf('maps').start, st: await stage('m1', 'bsp:cpm22:all', { bots: 4, seed: 31, presim: 1 }), cap: 'REAL QUAKE 3 MAPS', kind: 'fly', seed: 3 },
+      { t: M.m_converted, st: await stage('m2', 'bsp:ztn3tourney1:all', { bots: 4, seed: 32, presim: 1 }), cap: 'CONVERTED IN YOUR BROWSER', kind: 'fly', seed: 5 },
+      { t: M.m_light, st: await stage('m3', 'bsp:beastwars1on1_5:all', { bots: 4, seed: 33, presim: 1 }), cap: 'LIGHTMAPS', kind: 'fly', seed: 9 },
+      { t: M.m_jump, st: await stage('m4', 'bsp:beastwars1on1_3:all', { bots: 4, seed: 34, presim: 1 }), cap: 'JUMP PADS', kind: 'pad' },
+      { t: M.m_tele, st: await stage('m5', 'bsp:cpm22:all', { bots: 0, seed: 35 }), cap: 'TELEPORTERS', kind: 'tele' },
+    ];
+    for (const c of this.cuts) {
+      if (c.kind === 'fly') c.path = flyPath(c.st, c.seed);
+      if (c.kind === 'pad') {
+        const pad = c.st.map.jumppads[0];
+        c.center = pad ? boxCenter(pad) : [0, 0, 0];
+      }
+      if (c.kind === 'tele') {
+        // the teleporter with the most open space in front of its thin face
+        let best = null;
+        for (const tp of c.st.map.teleports) {
+          const ctr = boxCenter(tp), sx = tp.max[0] - tp.min[0], sy = tp.max[1] - tp.min[1];
+          for (const sgn of [1, -1]) {
+            const n = sx < sy ? [sgn, 0] : [0, sgn];
+            const far = [ctr[0] + n[0] * 400, ctr[1] + n[1] * 400, ctr[2] + 10];
+            const f = c.st.world.trace([ctr[0] + n[0] * 40, ctr[1] + n[1] * 40, ctr[2] + 10], far).fraction;
+            if (!best || f > best.f) best = { f, ctr, n };
+          }
+        }
+        c.tele = best || { ctr: [0, 0, 0], n: [1, 0], f: 1 };
+      }
+    }
+  },
+  frame(dt) {
+    const i = this.cuts.findLastIndex((c) => T >= c.t);
+    const c = this.cuts[Math.max(0, i)], next = this.cuts[i + 1];
+    const u = clamp((T - c.t) / ((next ? next.t : secOf('maps').end) - c.t), 0, 1);
+    timeScale = 1;
+    step(c.st, dt, { drone: false });
+    if (c.kind === 'fly') {
+      const { A, B } = c.path, e = easeIO(u);
+      const p = [lerp(A[0], B[0], e * 0.8), lerp(A[1], B[1], e * 0.8), lerp(A[2], B[2], e * 0.8) + 30];
+      look(c.st.cam, p, [B[0], B[1], B[2] - 30]);
+      c.st.cam.fov = 70;
+    } else if (c.kind === 'pad') {
+      const ctr = c.center;
+      look(c.st.cam, orbitPos(c.st, [ctr[0], ctr[1], ctr[2] + 20], 0.6 + u * 0.9, 230 - u * 50, 110), [ctr[0], ctr[1], ctr[2]]);
+      c.st.cam.fov = 60;
+    } else {
+      const { ctr, n } = c.tele, d = lerp(320, 150, easeIO(u));
+      look(c.st.cam, [ctr[0] + n[0] * d, ctr[1] + n[1] * d, ctr[2] + 14], [ctr[0], ctr[1], ctr[2] + 4]);
+      c.st.cam.fov = 64;
+    }
+    render(c.st, dt);
+    setFilter('');
+    bug();
+    caption(c.cap, c.t, (next ? next.t : secOf('maps').end) - c.t, { size: 84, color: i === 0 ? '#ffd166' : '#fff' });
+    if (i > 0) flash(c.t, 0.08);
+  },
+};
+
+// ---- 6. Netcode: a diagram over the fight
+SECTIONS.net = {
+  keys: ['nt'],
+  async enter() { this.st = await stage('nt', 'bsp:beastwars1on1_4:all', { bots: 8, seed: 41, presim: 3 }); },
+  frame(dt) {
+    const st = this.st;
+    timeScale = 0.35;
+    step(st, dt * timeScale);
+    render(st, dt);
+    setFilter('brightness(.4) saturate(.7) blur(2px)');
+    const s0 = secOf('net').start, k = ease(since(s0) / 0.4);
+    // browser
+    panel(170, 360, 480, 300, 'rgba(18,14,12,.9)', k, 10);
+    txt('YOUR BROWSER', 410, 430, { size: 72, font: 'Teko', weight: 700, fill: '#ffd166', alpha: k });
+    txt('WEBGL · WORKERS · WEB AUDIO', 410, 500, { size: 36, font: 'Teko', weight: 600, fill: '#fff', alpha: k });
+    txt('NOTHING TO INSTALL', 410, 590, { size: 40, font: 'Teko', weight: 600, fill: '#8f8', alpha: k });
+    // server with room threads
+    panel(1270, 300, 500, 420, 'rgba(18,14,12,.9)', k, 10);
+    txt('SERVER', 1520, 360, { size: 72, font: 'Teko', weight: 700, fill: '#ffd166', alpha: k });
+    if (T > M.n_threads) {
+      for (let j = 0; j < 6; j++) {
+        const t = T - M.n_threads - j * 0.08, a = clamp(t / 0.15, 0, 1);
+        const x = 1320 + (j % 3) * 150, y = 420 + Math.floor(j / 3) * 130;
+        const lit = (Math.floor(T * 6) + j) % 4 === 0;
+        panel(x, y, 130, 100, lit ? '#ff7a1a' : '#3a2a20', a);
+        txt(`ROOM ${j + 1}`, x + 65, y + 52, { size: 34, font: 'Teko', weight: 700, fill: lit ? '#1a0c04' : '#ffd166', alpha: a });
+      }
+      txt('ROOM THREADS', 1520, 690, { size: 40, font: 'Teko', weight: 600, fill: '#fff', alpha: clamp((T - M.n_threads) / 0.3, 0, 1) });
+    }
+    // the wire, and packets both ways
+    ctx.save(); ctx.globalAlpha = k; ctx.strokeStyle = 'rgba(255,209,102,.6)'; ctx.lineWidth = 4; ctx.setLineDash([16, 12]);
+    ctx.beginPath(); ctx.moveTo(660, 510); ctx.lineTo(1260, 510); ctx.stroke(); ctx.restore();
+    for (let j = 0; j < 7; j++) {
+      const u1 = ((T * 1.4 + j / 7) % 1), u2 = ((T * 1.1 + j / 7 + 0.5) % 1);
+      ctx.fillStyle = '#4fe3ff'; ctx.fillRect(lerp(660, 1250, u1) - 9, 488, 18, 18);
+      ctx.fillStyle = '#ffd166'; ctx.fillRect(lerp(1250, 660, u2) - 9, 518, 18, 18);
+    }
+    if (T > M.n_udp) {
+      txt('UDP · WEBRTC DATA CHANNELS', 960, 440, { size: 50, font: 'Teko', weight: 700, fill: '#4fe3ff', alpha: clamp((T - M.n_udp) / 0.25, 0, 1), stroke: '#000', sw: 5 });
+      txt('125 HZ SIMULATION · LAG COMPENSATED', 960, 590, { size: 40, font: 'Teko', weight: 600, fill: '#fff', alpha: clamp((T - M.n_udp - 0.3) / 0.25, 0, 1), stroke: '#000', sw: 5 });
+    }
+    if (T > M.n_install) {
+      const t = T - M.n_install;
+      txt('NO INSTALL', 960, 820, { size: 150, font: 'Russo One', weight: 400, fill: 'rgba(0,0,0,0)', stroke: '#ff3b30', sw: 10, rot: -0.12, scale: t < 0.12 ? lerp(2, 1, ease(t / 0.12)) : 1 });
+      if (t < 0.1) shake = 0.4;
+    }
+    if (T > M.n_click) comic('CLICK — YOU’RE IN!', 960, 180, M.n_click, { size: 110, color: '#c6ff6a', rot: 0.04, dur: 1.6 });
+  },
+};
+
+// ---- 7. Game modes: seven cards on the beat of the words
+const MODES = [
+  { mark: 'ffa', name: 'FREE FOR ALL', tag: 'EVERYONE VS EVERYONE', map: 'bsp:beastwars1on1_2:all', color: '#ffd166', bots: 8 },
+  { mark: 'tdm', name: 'TEAM DEATHMATCH', tag: 'RED VS BLUE', map: 'bsp:beastwars1on1_4:all', color: '#ff4b4b', color2: '#3b8bff', bots: 8 },
+  { mark: 'ctf', name: 'CAPTURE THE FLAG', tag: 'GRAB IT · RUN IT HOME', map: 'bsp:cpm24:all', color: '#3b8bff', color2: '#ff4b4b', bots: 8 },
+  { mark: 'duel', name: 'ONE VERSUS ONE', tag: 'THE DUEL', map: 'bsp:beastwars1on1_3:all', color: '#ffffff', bots: 2 },
+  { mark: 'ra', name: 'ROCKET ARENA', tag: 'ROUNDS · FULL LOADOUT · NO PICKUPS', map: 'bsp:cpm3a:all', color: '#ff7a1a', bots: 6 },
+  { mark: 'ca', name: 'CLAN ARENA', tag: 'TEAMS · ROUNDS · NO RESPAWNS', map: 'bsp:beastwars1on1_5:all', color: '#c6ff6a', bots: 8 },
+  { mark: 'ft', name: 'FREEZE TAG', tag: 'FREEZE THEM · THAW YOUR FRIENDS', map: 'bsp:beastwars1on1_1:all', color: '#bfe8ff', bots: 8, icy: true },
+];
+SECTIONS.modes = {
+  keys: ['md0', 'md1', 'md2', 'md3', 'md4', 'md5', 'md6'],
+  async enter() {
+    for (const [i, m] of MODES.entries()) m.st = await stage('md' + i, m.map, { bots: m.bots, seed: 50 + i, presim: 2.5 });
+  },
+  frame(dt) {
+    const i = MODES.findLastIndex((m) => T >= M[m.mark]);
+    const m = MODES[Math.max(0, i)];
+    timeScale = 1;
+    step(m.st, dt);
+    render(m.st, dt);
+    setFilter(m.icy && i === MODES.length - 1 ? 'saturate(.5) hue-rotate(170deg) brightness(1.1)' : '');
+    bug();
+    if (i < 0) { comic('PICK YOUR POISON!', 960, 460, secOf('modes').start + 0.15, { size: 140, color: '#c6ff6a', rot: -0.06, dur: 1.4 }); lowerThird(secOf('modes').start, 'ROUND 3', 'THE GAME MODES', 1.25); return; }
+    const t = T - M[m.mark], k = ease(t / 0.16);
+    ctx.save(); ctx.font = "700 170px 'Teko'"; const bw = ctx.measureText(m.name).width + 260; ctx.restore();
+    panel(lerp(-1400, -80, k), 640, bw, 190, m.color, 0.95, 30);
+    if (m.color2) panel(lerp(-1400, -80, k) + bw * 0.62, 640, bw * 0.38, 190, m.color2, 0.95, 30);
+    txt(`0${i + 1}/07`, lerp(-400, 60, k), 600, { size: 54, font: 'Teko', weight: 700, fill: '#fff', align: 'left', stroke: '#000', sw: 6 });
+    txt(m.name, lerp(-900, 90, k), 745, { size: 170, font: 'Teko', weight: 700, fill: '#120a04', align: 'left' });
+    txt(m.tag, lerp(-600, 96, ease((t - 0.08) / 0.18)), 875, { size: 50, font: 'Teko', weight: 700, fill: '#fff', align: 'left', stroke: '#000', sw: 6 });
+    flash(M[m.mark], 0.07);
+  },
+};
+
+// ---- 8. The creature generator: a game-show wheel, then four named beasts
+function floorAt(world, x, y, z) {
+  const tr = world.trace([x, y, z + 40], [x, y, z - 90], [-15, -15, 0], [15, 15, 0]);
+  return tr.startsolid || tr.fraction >= 1 ? null : tr.endpos[2];
+}
+function lineupSpot(st) {
+  let best = null;
+  for (const sp of st.map.spawns) {
+    for (let k = 0; k < 16; k++) {
+      const yaw = (k / 16) * Math.PI * 2, c = Math.cos(yaw), s = Math.sin(yaw), o = sp.origin;
+      const f0 = floorAt(st.world, o[0], o[1], o[2]);
+      if (f0 == null) continue;
+      const D = 300, feet = [];
+      let ok = true;
+      for (const l of [-210, -70, 70, 210]) {
+        const x = o[0] + c * D - s * l, y = o[1] + s * D + c * l, f = floorAt(st.world, x, y, f0);
+        if (f == null || Math.abs(f - f0) > 4) { ok = false; break; }
+        if (st.world.trace([o[0], o[1], f0 + 50], [x, y, f + 50]).fraction < 1) { ok = false; break; }
+        feet.push([x, y, f]);
+      }
+      if (!ok) continue;
+      const depth = st.world.trace([o[0], o[1], f0 + 60], [o[0] + c * 1400, o[1] + s * 1400, f0 + 60]).fraction;
+      if (!best || depth > best.depth) best = { o, f0, yaw, depth, center: [o[0] + c * D, o[1] + s * D, f0] };
+    }
+  }
+  return best;
+}
+const named = (over) => sanitizeAppearance({ ...randomAppearance(), ...over });
+SECTIONS.creatures = {
+  keys: ['cr'],
+  async enter() {
+    const st = this.st = await stage('cr', 'bsp:beastwars1on1_1:all', { bots: 0, seed: 61, fov: 34 });
+    this.spot = lineupSpot(st);
+    const { yaw, center } = this.spot;
+    this.right = [Math.sin(yaw), -Math.cos(yaw)];
+    this.slots = [];
+    this.genRng = mulberry(777);
+    // podiums with a glowing rim and a key light over each
+    this.podiums = [-210, -70, 70, 210].map((l) => {
+      const g = new THREE.Group();
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(40, 46, 8, 32), new THREE.MeshStandardMaterial({ color: 0x241a14, roughness: 0.6 }));
+      top.rotation.x = Math.PI / 2;
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(44, 2.5, 8, 48), new THREE.MeshBasicMaterial({ color: 0xffa040 }));
+      rim.position.z = 4;
+      g.add(top, rim);
+      const light = new THREE.PointLight(0xffd8a8, 2.2, 360, 1);
+      light.position.set(0, 0, 150);
+      g.add(light);
+      g.position.set(center[0] - this.right[0] * l, center[1] - this.right[1] * l, center[2] + 2);
+      g.visible = false;
+      st.scene.add(g);
+      return g;
+    });
+    padLights(st.scene);
+    this.NAMED = [
+      { mark: 'fox', label: 'FOX + ANTLERS', look: named({ head: 'fox', ears: 'antlers', eyes: 'normal', face: 'none', pattern: 'belly', fur: 0xe8742a, belly: 0xfff1e0, accent: 0x2b1d14 }), gun: 'rl' },
+      { mark: 'croc', label: 'CROC IN A SKULL MASK', look: named({ head: 'croc', face: 'skull', ears: 'none', tail: 'lizard', eyes: 'angry', fur: 0x4d7a3a, belly: 0xd8d0a0, accent: 0x2c4a22 }), gun: 'sg' },
+      { mark: 'owl', label: 'OWL ON HOOVES', look: named({ head: 'owl', legs: 'hooves', ears: 'tufts', tail: 'feathers', eyes: 'big', fur: 0x9a7650, belly: 0xefe0c4, accent: 0x4a3420 }), gun: 'rg' },
+      { mark: 'fish', label: 'ANGRY LITTLE FISH + LIGHTNING GUN', look: named({ head: 'fish', ears: 'fins', tail: 'fishtail', eyes: 'angry', body: 'slim', legs: 'stubby', fur: 0x2f7fc0, belly: 0xeaf2ee, accent: 0xff9a2a }), gun: 'lg' },
+    ];
+    this.lastGen = -1;
+  },
+  setSlot(i, look, gun = 'rl', l = 0) {
+    const st = this.st, old = this.slots[i];
+    if (old) { st.scene.remove(old.m.root); old.m.dispose(); }
+    const m = new AnimalModel(look);
+    m.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    m.setWeapon(gun);
+    const { center } = this.spot;
+    m.root.position.set(center[0] - this.right[0] * l, center[1] - this.right[1] * l, center[2] + 30);
+    st.scene.add(m.root);
+    this.slots[i] = { m, t0: T, l };
+  },
+  clearSlots() { for (const s of this.slots) if (s) { this.st.scene.remove(s.m.root); s.m.dispose(); } this.slots = []; },
+  frame(dt) {
+    const st = this.st, { o, f0, yaw, center } = this.spot, s0 = secOf('creatures').start;
+    timeScale = 1;
+    st.time += dt;
+    const lineup = T >= M.every;
+    const spin = T >= M.spin && T < M.fox;
+    // who stands where
+    if (T < M.spin) { if (!this.slots[0]) this.setSlot(0, randomAppearance(), 'rl', 0); }
+    else if (spin) {
+      const p = (T - M.spin) / (M.fox - M.spin), every = Math.round(lerp(2, 12, p * p));
+      const frame = Math.round(T * FPS);
+      if (this.lastGen < 0 || frame - this.lastGen >= every) {
+        this.lastGen = frame;
+        withRng(this.genRng, () => { for (let k = 0; k < 3; k++) this.setSlot(k, randomAppearance(), ['rl', 'rg', 'lg', 'sg', 'pg'][k], [-140, 0, 140][k]); });
+        cue('tick', 0.5);
+      }
+    } else if (!lineup) {
+      const n = this.NAMED.findLastIndex((x) => T >= M[x.mark]);
+      if (this.shown !== n) { this.shown = n; this.clearSlots(); const x = this.NAMED[n]; this.setSlot(0, x.look, x.gun, 0); cue('ding', 0.8); }
+    } else if (this.shown !== 'all') {
+      this.shown = 'all'; this.clearSlots();
+      this.NAMED.forEach((x, k) => this.setSlot(k, x.look, x.gun, [-210, -70, 70, 210][k]));
+      cue('slam', 0.6);
+    }
+    this.podiums.forEach((g) => { g.visible = lineup; });
+    // turntable and idle animation
+    for (const s of this.slots) {
+      if (!s) continue;
+      const t = T - s.t0, pop = t < 0.14 ? lerp(0.3, 1.12, ease(t / 0.14)) : t < 0.24 ? lerp(1.12, 1, (t - 0.14) / 0.1) : 1;
+      s.m.root.scale.setScalar(pop);
+      const face = yaw + Math.PI + (lineup ? 0 : Math.sin(T * 1.3 + s.l) * 0.5);
+      s.m.root.rotation.set(0, 0, face);
+      s.m.setLight(st.map.lightGrid, dt);
+      s.m.update({ dt, speed: 0, forwardSpeed: 0, sideSpeed: 0, vz: 0, onGround: true, ducked: false, pitch: -8, dead: false, deadTime: 0, firing: false, ground: (x, y, top, bottom) => { const tr = st.world.trace([x, y, top], [x, y, bottom]); return tr.startsolid ? NaN : tr.fraction < 1 ? tr.endpos[2] : null; } });
+    }
+    // camera: in close on one beast, wider for the wheel and the lineup
+    const dist = lineup ? 560 : spin ? 470 : 190, height = lineup ? 64 : 46;
+    const back = [Math.cos(yaw), Math.sin(yaw)];
+    const p = [center[0] - back[0] * dist, center[1] - back[1] * dist, f0 + height + Math.sin(T * 0.7) * 6];
+    look(st.cam, p, [center[0], center[1], f0 + 40]);
+    st.cam.fov = lineup ? 30 : spin ? 30 : 28;
+    render(st, dt);
+    setFilter('');
+    bug();
+    // the wheel's bulb frames
+    if (spin) {
+      for (let k = 0; k < 3; k++) {
+        const sp = project(st.cam, [center[0] - this.right[0] * [-140, 0, 140][k], center[1] - this.right[1] * [-140, 0, 140][k], f0 + 40]);
+        const w = 330, h = 520, x = sp.x - w / 2, y = sp.y - h / 2 - 20;
+        ctx.save(); ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 8; ctx.strokeRect(x, y, w, h); ctx.restore();
+        for (let b = 0; b < 24; b++) {
+          const u = b / 24, per = 2 * (w + h), d = u * per;
+          const bx = d < w ? x + d : d < w + h ? x + w : d < 2 * w + h ? x + w - (d - w - h) : x;
+          const by = d < w ? y : d < w + h ? y + (d - w) : d < 2 * w + h ? y + h : y + h - (d - 2 * w - h);
+          ctx.fillStyle = (b + Math.floor(T * 12)) % 3 === 0 ? '#fff6c0' : '#7a4a10';
+          ctx.beginPath(); ctx.arc(bx, by, 9, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      txt('THE WHEEL OF WHO-ARE-YOU', 960, 110, { size: 90, font: 'Russo One', weight: 400, grad: GOLD, shadow: 'rgba(255,110,20,.6)' });
+    }
+    if (T < M.spin) {
+      comic('WHO ARE YOU?!', 960, 230, word('09_creatures_intro', 'who') || s0 + 1, { size: 130, color: '#ff8adf', rot: -0.05, dur: 1.4 });
+      lowerThird(s0 + 0.1, 'ROUND 4', 'THE CREATURE GENERATOR');
+    }
+    if (!spin && T >= M.fox && !lineup) {
+      const x = this.NAMED[this.shown], t = T - M[x.mark];
+      const k = ease(t / 0.2);
+      panel(960 - 520, 860, 1040, 110, 'rgba(10,6,4,.85)', k, 18);
+      txt(x.label, 960, 918, { size: 80, font: 'Teko', weight: 700, fill: '#ffd166', alpha: k, scale: lerp(0.8, 1, k) });
+    }
+    if (lineup) {
+      const t = T - M.every, k = ease(t / 0.25);
+      txt('EVERY BEAST · BUILT BY YOU', 960, 140, { size: 100, font: 'Russo One', weight: 400, grad: GOLD, alpha: k, shadow: 'rgba(255,110,20,.6)' });
+      const combos = Object.values(PARTS).reduce((n, p) => n * p.length, 1);
+      txt(`${combos.toLocaleString('en-US')} PART COMBINATIONS · ANY COLOUR · ANY SHAPE`, 960, 960, { size: 52, font: 'Teko', weight: 700, fill: '#fff', stroke: '#000', sw: 6, alpha: clamp((t - 0.4) / 0.3, 0, 1) });
+    }
+    if (T >= M.spin) flash(M.spin, 0.08);
+  },
+};
+
+// ---- 9. Showtime: the kill montage with bullet-time
+const SOUNDWORD = { rl: ['BOOM!', '#ff8a3a'], rg: ['ZAP!', '#7fe3ff'], lg: ['BZZZT!', '#bfe8ff'], sg: ['KA-CHUNK!', '#ffe14a'], pg: ['PEW PEW!', '#8fd0ff'] };
+SECTIONS.action = {
+  keys: ['ac1', 'ac2'],
+  async enter() {
+    this.a = await stage('ac1', 'bsp:cpm22:all', { bots: 10, seed: 9, presim: 4 });
+    this.b = await stage('ac2', 'bsp:beastwars1on1_2:all', { bots: 10, seed: 12, presim: 4 });
+    this.mid = secOf('action').start + 10.2;
+    this.kc = null; this.kcEnd = 0; this.frags = 0; this.words = [];
+    for (const st of [this.a, this.b]) st.onKill = (k) => this.onKill(st, k);
+  },
+  onKill(st, k) {
+    if (T < M.showtime + 0.4 || this.kc || T - this.kcEnd < 1.2) return;
+    if (st !== (T < this.mid ? this.a : this.b)) return;
+    const att = k.attacker?.ps?.origin;
+    const a0 = att ? Math.atan2(att[1] - k.pos[1], att[0] - k.pos[0]) + 0.5 : 0;
+    this.kc = { ...k, t0: T, a0, st };
+    this.frags++;
+    shake = 0.9;
+    const [w, col] = SOUNDWORD[k.weapon] || SOUNDWORD.rl;
+    this.words.push({ w, col, t0: T, x: 960 + (this.frags % 2 ? -260 : 260), y: 360, rot: this.frags % 2 ? -0.12 : 0.1 });
+    if (k.gib) this.words.push({ w: 'SPLAT!', col: '#ff4b6e', t0: T + 0.35, x: 960 + (this.frags % 2 ? 300 : -300), y: 700, rot: 0.08 });
+    cue('kill', 1, 0.5);
+  },
+  frame(dt) {
+    const st = T < this.mid ? this.a : this.b;
+    if (this.kc && this.kc.st !== st) { this.kcEnd = T; this.kc = null; }
+    // bullet-time: snap down, hold, ramp back up
+    let kcT = this.kc ? T - this.kc.t0 : -1;
+    if (kcT > 1.9) { this.kcEnd = T; this.kc = null; kcT = -1; }
+    if (kcT >= 0) timeScale = kcT < 0.08 ? lerp(1, 0.05, kcT / 0.08) : kcT < 1.45 ? 0.05 : lerp(0.05, 1, ease((kcT - 1.45) / 0.45));
+    else timeScale = T < M.showtime ? 0.6 : 1;
+    step(st, dt * timeScale, { drone: kcT < 0 });
+    if (kcT >= 0) {
+      const c = [this.kc.pos[0], this.kc.pos[1], this.kc.pos[2] + 14];
+      look(st.cam, orbitPos(st, c, this.kc.a0 + kcT * 0.7, lerp(260, 190, ease(kcT / 1.9)), lerp(90, 50, ease(kcT / 1.9))), c);
+      st.cam.fov = 54;
+    } else st.cam.fov = 66;
+    render(st, dt);
+    setFilter(kcT >= 0 && kcT < 1.5 ? 'saturate(.55) contrast(1.15)' : '');
+    if (kcT >= 0 && kcT < 1.5) speedLines(1 - kcT / 1.5);
+    letterbox(clamp((T - M.showtime) / 0.3, 0, 1));
+    if (T < M.showtime + 1.2) bug();
+    if (T >= M.showtime) {
+      const t = T - M.showtime;
+      if (t < 1.4) txt('SHOWTIME!', 960, 520, { size: 230, font: 'Russo One', weight: 400, grad: GOLD, stroke: '#3a1200', sw: 12, scale: t < 0.16 ? lerp(2.6, 1, ease(t / 0.16)) : 1 + t * 0.03, alpha: t > 1.1 ? (1.4 - t) / 0.3 : 1, shadow: 'rgba(255,110,20,.8)' });
+      flash(M.showtime, 0.16);
+      if (!this.shown && t >= 0) { this.shown = true; cue('fight', 1); shake = 1; }
+    }
+    for (const w of this.words) comic(w.w, w.x, w.y, w.t0, { size: 170, color: w.col, rot: w.rot, dur: 1.2 });
+    if (this.frags) txt(`FRAG ${this.frags}`, 1840, 150, { size: 64, font: 'Teko', weight: 700, fill: '#ffd166', align: 'right', stroke: '#000', sw: 6 });
+    // medals, popping in a row
+    const MEDALS = [['EXCELLENT!', '#ffd166', M.excellent], ['IMPRESSIVE!', '#7fe3ff', M.impressive], ['HUMILIATION!', '#ff6b6b', M.humiliation]];
+    MEDALS.forEach(([name, col, t0], k) => {
+      const t = T - t0;
+      if (t < 0 || t > 2.8 - k * 0.3) return;
+      const x = 400 + k * 560, pop = t < 0.14 ? lerp(0.2, 1.15, ease(t / 0.14)) : t < 0.24 ? lerp(1.15, 1, (t - 0.14) / 0.1) : 1;
+      const a = t > 2.5 - k * 0.3 ? (2.8 - k * 0.3 - t) / 0.3 : 1;
+      ctx.save(); ctx.globalAlpha = clamp(a, 0, 1); ctx.translate(x, 300); ctx.scale(pop, pop);
+      ctx.fillStyle = 'rgba(10,6,4,.85)'; ctx.beginPath(); ctx.arc(0, 0, 105, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = 10; ctx.beginPath(); ctx.arc(0, 0, 100, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath();
+      for (let s = 0; s < 10; s++) { const r = s % 2 ? 30 : 64, an = -Math.PI / 2 + s * Math.PI / 5; ctx.lineTo(Math.cos(an) * r, Math.sin(an) * r); }
+      ctx.closePath(); ctx.fill(); ctx.restore();
+      txt(name, x, 450, { size: 60, font: 'Russo One', weight: 400, fill: col, stroke: '#000', sw: 8, alpha: a, scale: pop });
+      if (t >= 0 && t < 1 / FPS + 0.001) cue('medal', 0.9);
+    });
+    flash(this.mid, 0.06);
+  },
+};
+
+// ---- 10. Extras: captured from the real game page (tools/trailer/extras.js);
+// render.js leaves these frames to that capture
+SECTIONS.extras = {
+  keys: [],
+  async enter() {},
+  frame() { timeScale = 1; setFilter(''); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 1920, 1080); },
+};
+
+// ---- 11. End card
+SECTIONS.end = {
+  keys: ['en'],
+  async enter() { this.st = await stage('en', 'bsp:cpm22:all', { bots: 8, seed: 14, presim: 3 }); },
+  frame(dt) {
+    const st = this.st, s0 = secOf('end').start, s1 = secOf('end').end;
+    timeScale = 0.45;
+    step(st, dt * timeScale);
+    render(st, dt);
+    setFilter('blur(5px) brightness(.38) saturate(.7)');
+    const vo = TL.vo.find((v) => v.id === '13_end').start, t = T - vo;
+    if (t >= 0) {
+      logo(960, 380, 250, 1, t < 0.2 ? lerp(2.4, 1, ease(t / 0.2)) : 1);
+      flash(vo, 0.14);
+      if (t < 0.1) { shake = 0.8; }
+    }
+    if (T >= M.e_free) {
+      const u = ease((T - M.e_free) / 0.3);
+      txt('FREE · IN YOUR BROWSER · RIGHT NOW', 960, 545, { size: 66, font: 'Teko', weight: 700, fill: '#fff', alpha: u, spacing: 4 });
+      panel(960 - 400, 600, 800, 92, '#ff7a1a', u, 16);
+      txt('beastwars.dagthom.as', 960, 648, { size: 64, font: 'Chakra Petch', weight: 700, fill: '#1a0c04', alpha: u });
+    }
+    if (T >= M.e_friend) {
+      const u = ease((T - M.e_friend) / 0.3);
+      ['FFA', 'TDM', 'CTF', '1V1', 'ROCKET ARENA', 'CLAN ARENA', 'FREEZE TAG'].forEach((m, k) => {
+        const x = 960 + (k - 3) * 230;
+        panel(x - 105, 745, 210, 56, 'rgba(10,6,4,.8)', u, 8);
+        txt(m, x, 775, { size: 38, font: 'Teko', weight: 700, fill: '#ffd166', alpha: u });
+      });
+    }
+    const hk = ease((T - (M.e_friend + 0.6)) / 0.4);
+    txt('RESPECT TO THE', 960, 900, { size: 34, font: 'Teko', weight: 600, fill: '#cfc4b8', alpha: hk, spacing: 6 });
+    const parts = [['NORWEGIAN ', '#ffffff'], ['QUAKE ', '#ff4040'], ['3 ', '#ffffff'], ['ARENA ', '#4f8fff'], ['LEAGUE', '#ffffff']];
+    let x = 960 - 300;
+    ctx.save(); ctx.font = "400 46px 'Russo One'"; const tw = parts.reduce((n, [s]) => n + ctx.measureText(s).width, 0); ctx.restore();
+    x = 960 - tw / 2;
+    for (const [s, c] of parts) { txt(s, x, 950, { size: 46, font: 'Russo One', weight: 400, fill: c, align: 'left', alpha: hk }); ctx.save(); ctx.font = "400 46px 'Russo One'"; x += ctx.measureText(s).width; ctx.restore(); }
+    fade((T - (s1 - 0.9)) / 0.9);
+  },
+};
+
+// ---------------------------------------------------------------- driver
+let active = null;
+async function renderFrame(i) {
+  T = i / FPS;
+  const dt = 1 / FPS;
+  const sec = TL.sections.find((s) => T >= s.start && T < s.end) || TL.sections[TL.sections.length - 1];
+  if (active !== sec.id) {
+    const next = SECTIONS[sec.id];
+    keepOnly(next.keys);
+    canvas.style.filter = '';
+    rng = mulberry(9001 + TL.sections.indexOf(sec));
+    await next.enter();
+    active = sec.id;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  SECTIONS[sec.id].frame(dt);
+  // a frame on every section change (whip)
+  const st = sec.start;
+  if (T - st < 0.1 && st > 0) { ctx.fillStyle = `rgba(255,255,255,${0.5 * (1 - (T - st) / 0.1)})`; ctx.fillRect(0, 0, 1920, 1080); }
+  return { section: sec.id, t: T };
+}
+
+await Promise.all(['Russo One', 'Teko', 'Chakra Petch'].map((f) => document.fonts.load(`700 40px '${f}'`).catch(() => {})));
+await document.fonts.load("400 40px 'Russo One'");
+// dev check: the same fight twice (one of them filmed) must stay identical
+async function detcheck(map = 'bsp:beastwars1on1_1:all', frames = 300, film = true) {
+  const warm = await stage('dc-warm', map, { bots: 8, seed: 2, sounds: false });
+  while (!warm.bots.nav.ready) warm.bots.nav.step(200);
+  dispose(warm);
+  const A = await stage('dc-a', map, { bots: 8, seed: 21, sounds: false });
+  const B = await stage('dc-b', map, { bots: 8, seed: 21, sounds: false });
+  const sig = (st) => st.bots.bots.map((b) => b.ps.origin.map((v) => v.toFixed(2)).join(',')).join('|');
+  let first = -1;
+  const init = sig(A) === sig(B);
+  const diff0 = A.bots.bots.map((b, k) => b.ps.origin.map(Math.round).join(',') + ' vs ' + B.bots.bots[k].ps.origin.map(Math.round).join(',')).slice(0, 3);
+  for (let i = 0; i < frames; i++) {
+    step(A, 1 / FPS, { drone: false });
+    step(B, 1 / FPS, { drone: film });
+    if (film) render(B, 1 / FPS);
+    if (first < 0 && sig(A) !== sig(B)) first = i;
+  }
+  dispose(A); dispose(B);
+  return { first, frames, init, diff0 };
+}
+window.trailer = { fps: FPS, duration: TL.duration, frames: Math.round(TL.duration * FPS), renderFrame, events, ready: true, detcheck };
+</script>
+</body>
+</html>

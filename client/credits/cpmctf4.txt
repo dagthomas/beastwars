@@ -1,0 +1,79 @@
+================================================================
+Title				: Out of the Dark
+Date				: 21st February 2004
+
+Author				: Rich "swelt" Jacques
+
+Email Address			: swelt@cpma.org.uk
+Website				: http://www.cpma.org.uk
+
+Description			: Quake 2 themed 4v4 TDM/Large FFA map
+
+		~~  OPTIMISED FOR CHALLENGE PROMODE  ~~
+			~ http://www.promode.org ~
+
+================================================================
+
+- Play Information -
+ : Make sure you have Quake III point release 1.31 or later.
+   (http://www.quake3arena.com/)
+ : Extract map_cpm26.pk3 from the zip into quake3/baseq3 folder.
+ : Find or start a dedicated server running the map
+ : or play vs bots /map cpm26
+
+- Level Information -
+Game type		: tdm, ffa
+Single Player		: Yes
+Player load		: 4v4, 6-12
+Weapons			: Plenty
+Stuff			: GA, 2xYA, RA, MH, Quad, BS (tdm), Invis (ffa)
+
+- Construction -
+Editors used	: GTKRadiant
+Utilities used	: Q3Map2, Editpad
+
+- Notes -
+
+A new map from scratch, aiming to be a strategy heavy TDM map in CPM.
+
+The theme of the map is of a Strogg base / mine structure.  The layout
+and theme of the map, in "base", "mine", "cave" and "outside" areas
+should aid players in learning and navigating the level.
+
+TDM features Quad and BS, which should give plenty of interesting
+strategy options.  It's 4v4 by design, and though it starts off feeling
+large, once you learn shortcuts and important areas it'll start to feel
+smaller.
+
+FFA features a different item layout including additional player spawns.  
+Though it'll play ok with 6 players, it won't get really fun until you 
+have higher player loads.
+
+There are plenty of tricks waiting to be found, there are also areas
+where a player can bump his head or catch on a bit of wall.  This is
+intentional: there is nothing that cannot be avoided or managed with 
+skill.
+
+
+- Credits -
+: id Software for Quake, Quake 2, Quake 3
+	http://www.idsoftware.com
+: evillair for his eQ2 texture set, without which this map wouldn't be
+	http://www.evillair.net/
+: The Chronos project for the grass and door textures
+: Todtsteltzer for the modified beam texture
+: sock for his 'rocks for the lazy' tut
+: Everyone who has given me feedback, esp symbiont and poub
+
+- Links -
+
+CPMA Homepage		http://www.promode.org
+CPMA.org.uk		http://www.cpma.org.uk
+
+
+- Copyright / Permissions -
+You may not include or distribute this map in any sort of 
+commercial product without permission from the author. You may 
+not mass distribute this level via any non-electronic means, 
+including but not limited to compact disks, and floppy disks
+without permission from the author.

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb866"/><stop offset="1" stop-color="#d9561a"/></linearGradient></defs>
+  <!-- a paw curled shut: holding something (hotspot 16,17) -->
+  <g fill="url(#g)" stroke="#1c0f07" stroke-width="1.6">
+    <path d="M7.4 16.8 C7.4 11.2 11.2 8.6 16.2 8.6 C21.2 8.6 25 11.2 25 16.8 C25 23.4 21.2 27.8 16.2 27.8 C11.2 27.8 7.4 23.4 7.4 16.8 Z"/>
+  </g>
+  <g fill="none" stroke="#1c0f07" stroke-width="1.3" stroke-linecap="round">
+    <path d="M11.4 10 L11.8 14.2"/><path d="M16.2 9 L16.2 13.6"/><path d="M21 10 L20.6 14.2"/>
+  </g>
+  <ellipse cx="16.2" cy="20.8" rx="4.2" ry="3.2" fill="#fff0dc" opacity=".5"/>
+</svg>

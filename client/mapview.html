@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beastwars map view</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script type="module">
+// Dev view of an arena as a match draws it (world, items, jump pads, bloom),
+// from a fixed camera: /mapview.html?map=bsp:<pack>:all&cam=x,y,z,yaw,pitch
+// (degrees; yaw 0 looks along +x). window.setCam(x, y, z, yaw, pitch) moves
+// it; window.mapReady is set once the first frames are drawn.
+import * as THREE from 'three';
+import { loadClientMap } from './mapload.js';
+import { WorldView } from './render/world.js';
+import { updateMaterials } from './render/materials.js';
+import { makeComposer, padLights } from './warmup.js';
+
+const q = new URLSearchParams(location.search);
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.92;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const map = await loadClientMap(q.get('map') || 'bsp:cpm22:all');
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(90, 1, 4, 30000);
+cam.up.set(0, 0, 1);
+const view = new WorldView(scene, map);
+view.renderer = renderer;
+view.setItems(null);
+padLights(scene);
+const composer = makeComposer(renderer, scene, cam);
+
+window.setCam = (x, y, z, yaw = 0, pitch = 0) => {
+  const r = Math.PI / 180;
+  cam.position.set(x, y, z);
+  cam.lookAt(x + Math.cos(yaw * r) * Math.cos(pitch * r), y + Math.sin(yaw * r) * Math.cos(pitch * r), z + Math.sin(pitch * r));
+};
+window.setCam(...(q.get('cam') || '0,0,128,0,0').split(',').map(Number));
+window.mapInfo = { bounds: map.meta?.bounds, spawns: map.meta?.spawns };
+window.mapView = view; // (dev: the portals and other world effects)
+
+let last = performance.now(), frames = 0;
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000);
+  last = t;
+  const w = innerWidth, h = innerHeight;
+  if (canvas.width !== w || canvas.height !== h) { renderer.setSize(w, h, false); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+  view.update(dt, cam.position);
+  updateMaterials(t / 1000);
+  composer.render();
+  if (++frames === 8) window.mapReady = true;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

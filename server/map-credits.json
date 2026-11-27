@@ -1,0 +1,452 @@
+{
+  "_note": "Credits for the Quake 3 map packs in maps/, taken from the readme each author shipped (served unmodified from /credits/). Beastwars converts and restyles these maps; all rights stay with their authors.",
+  "ztn3tourney1": {
+    "pack": "Blood Run Tourney",
+    "title": "Blood Run",
+    "year": 2001,
+    "readme": "ztn3tourney1.txt",
+    "author": "Sten \"ztn\" Uusvali",
+    "contact": "http://www.planetquake.com/ztn",
+    "thanks": "the CPL staff, Ramshackle, Grant \"Ninja\" Creasey",
+    "type": "Tourney"
+  },
+  "cpm1a": {
+    "pack": "Wicked (CPMA)",
+    "title": "Wicked",
+    "type": "Tourney",
+    "year": 2000,
+    "readme": "cpm1a.txt",
+    "author": "FxR|jude & Decker",
+    "contact": "http://www.killerinstincts.com/decker",
+    "textures": "Yves \"evil lair\" Allaire",
+    "thanks": "[BH]Python, FxR|Mode2, FxR|scoob, FxR|Quarrel"
+  },
+  "cpm22": {
+    "pack": "Aerowalk (CPMA)",
+    "title": "Aerowalk",
+    "type": "Tourney",
+    "year": 2003,
+    "readme": "cpm22.txt",
+    "author": "the Preacher",
+    "contact": "preacher@fragzone.se",
+    "note": "Hubster's Remix II: Quake 3 conversion by the Hubster of Preacher's QuakeWorld map; ships in the CPMA map pack as cpm22"
+  },
+  "q3dm6": {
+    "pack": "Quake III Arena (id Software)",
+    "title": "The Camping Grounds",
+    "type": "Tourney",
+    "year": 1999,
+    "author": "id Software",
+    "official": true
+  },
+  "q3dm7": {
+    "pack": "Quake III Arena (id Software)",
+    "title": "Temple of Retribution",
+    "type": "Team Deathmatch",
+    "year": 1999,
+    "author": "id Software",
+    "official": true
+  },
+  "q3dm12": {
+    "pack": "Quake III Arena (id Software)",
+    "title": "The Dredwerkz",
+    "type": "Team Deathmatch",
+    "year": 1999,
+    "author": "id Software",
+    "official": true
+  },
+  "q3dm14": {
+    "pack": "Quake III Arena (id Software)",
+    "title": "Grim Dungeons",
+    "type": "Team Deathmatch",
+    "year": 1999,
+    "author": "id Software",
+    "official": true
+  },
+  "q3tourney2": {
+    "pack": "Quake III Arena (id Software)",
+    "title": "The Proving Grounds",
+    "type": "Tourney",
+    "year": 1999,
+    "author": "id Software",
+    "official": true
+  },
+  "q3tourney4": {
+    "pack": "Quake III Arena (id Software)",
+    "title": "Vertical Vengeance",
+    "type": "Tourney",
+    "year": 1999,
+    "author": "id Software",
+    "official": true
+  },
+  "pro-q3dm6": {
+    "pack": "Quake III Arena (id Software)",
+    "title": "The Campgrounds II",
+    "type": "Tourney",
+    "year": 1999,
+    "author": "id Software",
+    "official": true
+  },
+  "pro-q3tourney2": {
+    "pack": "Quake III Arena (id Software)",
+    "title": "The Proving Grounds II",
+    "type": "Tourney",
+    "year": 1999,
+    "author": "id Software",
+    "official": true
+  },
+  "_include": {
+    "_comment": "pk3 name -> the only maps to load from it (big packs like Q3's pak0 or the CPMA map pack)",
+    "pak0": [
+      "q3dm6",
+      "q3dm7",
+      "q3dm12",
+      "q3dm14",
+      "q3tourney2",
+      "q3tourney4"
+    ],
+    "cpma-mappack-full": [
+      "cpm4",
+      "cpm22"
+    ],
+    "map_cpm22": [
+      "cpm22"
+    ],
+    "ra3map19": [
+      "ra3map19c"
+    ],
+    "ra3map13": [
+      "ra3map13a"
+    ],
+    "ra3map1": [
+      "ra3map1a",
+      "ra3map1b"
+    ],
+    "ra3map17": [
+      "ra3map17a"
+    ],
+    "map_cpm24": [
+      "cpm24"
+    ],
+    "map_cpm3a": [
+      "cpm3a"
+    ],
+    "map_cpm4a": [
+      "cpm4a"
+    ],
+    "map_cpm18r": [
+      "cpm18r"
+    ],
+    "map_cpm25": [
+      "cpm25"
+    ],
+    "map_cpm13": [
+      "cpm13"
+    ],
+    "map_cpmctf1": [
+      "cpmctf1"
+    ],
+    "map_cpmctf2": [
+      "cpmctf2"
+    ],
+    "map_cpmctf3": [
+      "cpmctf3"
+    ],
+    "map_cpm26_cpmctf4": [
+      "cpmctf4"
+    ],
+    "map_cpm21": [
+      "cpm21"
+    ],
+    "map_cpm19": [
+      "cpm19"
+    ],
+    "map_cpm23": [
+      "cpm23"
+    ],
+    "map_cpm28": [
+      "cpm28"
+    ]
+  },
+  "ra3map19": {
+    "pack": "RA3: The Voices",
+    "title": "The Voices",
+    "type": "Rocket Arena Team",
+    "year": 2003,
+    "author": "Dustin \"Chunk\" Wright",
+    "readme": "ra3map19.txt",
+    "contact": "http://www.planetquake.com",
+    "note": "Rocket Arena 3 standard map (Quake Live Workshop edition)"
+  },
+  "ra3map19c": {
+    "pack": "RA3: The Voices",
+    "title": "The Drain",
+    "type": "Rocket Arena 1v1",
+    "year": 2003,
+    "author": "Dustin \"Chunk\" Wright",
+    "readme": "ra3map19.txt",
+    "contact": "http://www.planetquake.com",
+    "note": "Rocket Arena 3 standard map (Quake Live Workshop edition)"
+  },
+  "ra3map13": {
+    "pack": "RA3: Home Base Of The Assassins",
+    "title": "The Assassins Hide Out",
+    "type": "Rocket Arena Team",
+    "year": 2001,
+    "author": "David \"SgtGhost\" Levesque",
+    "readme": "ra3map13.txt",
+    "note": "Rocket Arena 3 standard map (Quake Live Workshop edition)"
+  },
+  "ra3map13a": {
+    "pack": "RA3: Home Base Of The Assassins",
+    "title": "The Railing Box",
+    "type": "Rocket Arena 1v1",
+    "year": 2001,
+    "author": "David \"SgtGhost\" Levesque",
+    "readme": "ra3map13.txt",
+    "note": "Rocket Arena 3 standard map (Quake Live Workshop edition)"
+  },
+  "ra3map1": {
+    "pack": "RA3: High Noon",
+    "title": "Theatre Of Pain",
+    "type": "Rocket Arena Team",
+    "year": 2000,
+    "author": "Firestarter",
+    "uncertain": "no readme in the pack; credited per the RA3 standard map list",
+    "note": "Rocket Arena 3 standard map (Quake Live Workshop edition)"
+  },
+  "ra3map1a": {
+    "pack": "RA3: High Noon",
+    "title": "Evolution",
+    "type": "Rocket Arena 1v1",
+    "year": 2000,
+    "author": "Firestarter",
+    "uncertain": "no readme in the pack; credited per the RA3 standard map list",
+    "note": "Rocket Arena 3 standard map (Quake Live Workshop edition)"
+  },
+  "ra3map17": {
+    "pack": "RA3: Black Moon",
+    "title": "Black Moon",
+    "type": "Rocket Arena Team",
+    "year": 2003,
+    "author": "Justin 'StormShadow' Ingels",
+    "readme": "ra3map17.txt",
+    "contact": "www.planetquake.com/stormshadow",
+    "note": "Rocket Arena 3 standard map (Quake Live Workshop edition)"
+  },
+  "ra3map17a": {
+    "pack": "RA3: Black Moon",
+    "title": "Darkness Rising",
+    "type": "Rocket Arena 1v1",
+    "year": 2003,
+    "author": "Justin 'StormShadow' Ingels",
+    "readme": "ra3map17.txt",
+    "contact": "www.planetquake.com/stormshadow",
+    "note": "Rocket Arena 3 standard map (Quake Live Workshop edition)"
+  },
+  "cpm24": {
+    "pack": "CPMA map pack",
+    "title": "Phrantic",
+    "type": "Tourney",
+    "year": 2003,
+    "author": "Rich \"swelt\" Jacques",
+    "readme": "cpm24.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpm3a": {
+    "pack": "CPMA map pack",
+    "title": "Use and Abuse",
+    "type": "Tourney",
+    "year": 2004,
+    "author": "FxR|Jude and Rich \"swelt\" Jacques",
+    "readme": "cpm3a.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpm4a": {
+    "pack": "CPMA map pack",
+    "title": "Realm of Steel Rats",
+    "type": "Team Deathmatch",
+    "year": 2004,
+    "author": "Jens \"Khaile\" Bergensten and Rich \"swelt\" Jacques",
+    "readme": "cpm4a.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpm18r": {
+    "pack": "CPMA map pack",
+    "title": "Powahaus Redux",
+    "type": "Team Deathmatch",
+    "year": 2004,
+    "author": "Rich \"swelt\" Jacques and Matt \"Lunaran\" Briet",
+    "readme": "cpm18r.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpm25": {
+    "pack": "CPMA map pack",
+    "title": "Ptolemy's Wrath",
+    "type": "Team Deathmatch",
+    "year": 2003,
+    "author": "Rich \"swelt\" Jacques",
+    "readme": "cpm25.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpm13": {
+    "pack": "CPMA map pack",
+    "title": "Abusive Intentions",
+    "type": "Team Deathmatch",
+    "year": 2001,
+    "author": "Todd 'Mr.CleaN' Rose",
+    "readme": "cpm13.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpmctf1": {
+    "pack": "CPMA map pack",
+    "title": "Second Stab",
+    "type": "CTF",
+    "year": 2004,
+    "author": "Rich \"swelt\" Jacques",
+    "readme": "cpmctf1.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpmctf2": {
+    "pack": "CPMA map pack",
+    "title": "Gothic Block",
+    "type": "CTF",
+    "year": 2004,
+    "author": "Chriz Pollard",
+    "readme": "cpmctf2.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpmctf3": {
+    "pack": "CPMA map pack",
+    "title": "Draconian Measures",
+    "type": "CTF",
+    "year": 2005,
+    "author": "Chriz Pollard",
+    "readme": "cpmctf3.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpmctf4": {
+    "pack": "CPMA map pack",
+    "title": "Out of the Dark",
+    "type": "CTF",
+    "year": 2004,
+    "author": "Rich \"swelt\" Jacques",
+    "readme": "cpmctf4.txt",
+    "contact": "https://playmorepromode.com/maps"
+  },
+  "cpm21": {
+    "pack": "CPMA map pack",
+    "title": "Foolish Legacy",
+    "type": "Free For All",
+    "year": 2002,
+    "author": "Rich \"swelt\" Jacques",
+    "readme": "cpm21.txt",
+    "contact": "https://playmorepromode.com/maps",
+    "note": "tdm/ffa, 6-12 players; the readme ships in the CPMA pack's map_cpm20.pk3"
+  },
+  "lloydmdm2": {
+    "pack": "Ancient Archipelago",
+    "title": "Ancient Archipelago",
+    "type": "Free For All",
+    "year": 2000,
+    "author": "Lloyd Morris",
+    "readme": "lloydmdm2.txt",
+    "contact": "https://lvlworld.com/review/id:367",
+    "note": "location based DM + Team DM, 5-12 players"
+  },
+  "overkill": {
+    "pack": "Overkill!",
+    "title": "Overkill!",
+    "type": "Free For All",
+    "year": 2000,
+    "author": "Wiebo de Wit",
+    "readme": "overkill.txt",
+    "contact": "https://lvlworld.com/review/id:80",
+    "thanks": "Jeff Yost (+ team), Mr.CleaN",
+    "note": "large, open castle-like deathmatch map"
+  },
+  "cpm19": {
+    "pack": "CPMA map pack",
+    "title": "Q3JDM9a (Hubster's Remix)",
+    "type": "Tourney",
+    "year": 2003,
+    "author": "FxR|Jude, remixed by the Hubster",
+    "readme": "cpm19.txt",
+    "contact": "https://playmorepromode.com/maps",
+    "textures": "Evil Lair (Evil 8), Sock (Mars skybox), Decker (teleporters)"
+  },
+  "cpm23": {
+    "pack": "CPMA map pack",
+    "title": "Pull Your Socks Up",
+    "type": "Tourney",
+    "year": 2003,
+    "author": "Matt \"Lunaran\" Breit",
+    "readme": "cpm23.txt",
+    "contact": "https://playmorepromode.com/maps",
+    "note": "originally released as lun3dm4"
+  },
+  "cpm28": {
+    "pack": "CPMA map pack",
+    "title": "Unbalanced",
+    "type": "Tourney",
+    "year": 2005,
+    "author": "acid",
+    "readme": "cpm28.txt",
+    "contact": "https://playmorepromode.com/maps",
+    "note": "CPMA edition of a map first made for Warsow"
+  },
+  "beastwars1on1_1": {
+    "pack": "BeastWars 1on1",
+    "title": "BeastWars1on1_1: Foundry Spire",
+    "type": "Tourney",
+    "year": 2026,
+    "author": "Beastwars (generated with tools/mapgen + q3edit)",
+    "textures": "OpenArena (GPLv2)",
+    "note": "Aerowalk-style 1v1 arena built through the q3edit live MCP bridge; source in tools/mapgen/maps/beastwars1on1_1.js"
+  },
+  "beastwars1on1_2": {
+    "pack": "BeastWars 1on1",
+    "title": "BeastWars1on1_2: Gothic Well",
+    "type": "Tourney",
+    "year": 2026,
+    "author": "Beastwars (generated with tools/mapgen + q3edit)",
+    "textures": "OpenArena (GPLv2)",
+    "note": "Aerowalk-style 1v1 arena built through the q3edit live MCP bridge; source in tools/mapgen/maps/beastwars1on1_2.js"
+  },
+  "beastwars1on1_3": {
+    "pack": "BeastWars 1on1",
+    "title": "BeastWars1on1_3: Skywalk",
+    "type": "Tourney",
+    "year": 2026,
+    "author": "Beastwars (generated with tools/mapgen + q3edit)",
+    "textures": "OpenArena (GPLv2)",
+    "note": "Aerowalk-style 1v1 arena built through the q3edit live MCP bridge; source in tools/mapgen/maps/beastwars1on1_3.js"
+  },
+  "beastwars1on1_4": {
+    "pack": "BeastWars 1on1",
+    "title": "BeastWars1on1_4: Rust Forge",
+    "type": "Tourney",
+    "year": 2026,
+    "author": "Beastwars (generated with tools/mapgen + q3edit)",
+    "textures": "OpenArena (GPLv2)",
+    "note": "Aerowalk-style 1v1 arena built through the q3edit live MCP bridge; source in tools/mapgen/maps/beastwars1on1_4.js"
+  },
+  "beastwars1on1_5": {
+    "pack": "BeastWars 1on1",
+    "title": "BeastWars1on1_5: Night Temple",
+    "type": "Tourney",
+    "year": 2026,
+    "author": "Beastwars (generated with tools/mapgen + q3edit)",
+    "textures": "OpenArena (GPLv2)",
+    "note": "Aerowalk-style 1v1 arena built through the q3edit live MCP bridge; source in tools/mapgen/maps/beastwars1on1_5.js"
+  },
+  "ra3map1b": {
+    "pack": "RA3: High Noon",
+    "title": "Thunderstruck",
+    "type": "Rocket Arena 1v1",
+    "year": 2000,
+    "author": "Firestarter",
+    "uncertain": "no readme in the pack; credited per the RA3 standard map list",
+    "note": "Rocket Arena 3 standard map (Quake Live Workshop edition)"
+  }
+}

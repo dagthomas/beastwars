@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc47a"/><stop offset="1" stop-color="#e8641e"/></linearGradient></defs>
+  <!-- an open paw, toes spread: ready to grab (hotspot at the pad centre 16,18) -->
+  <g fill="url(#g)" stroke="#1c0f07" stroke-width="1.6">
+    <ellipse cx="8" cy="10.5" rx="2.6" ry="3.4" transform="rotate(-20 8 10.5)"/>
+    <ellipse cx="13.4" cy="6.2" rx="2.6" ry="3.5"/>
+    <ellipse cx="19.4" cy="6.2" rx="2.6" ry="3.5"/>
+    <ellipse cx="24.6" cy="10.5" rx="2.6" ry="3.4" transform="rotate(20 24.6 10.5)"/>
+    <path d="M7.6 20 C7.6 14.6 11.4 12.2 16.2 12.2 C21 12.2 24.8 14.6 24.8 20 C24.8 25.6 21 29.4 16.2 29.4 C11.4 29.4 7.6 25.6 7.6 20 Z"/>
+  </g>
+  <ellipse cx="16.2" cy="20.6" rx="4.8" ry="3.8" fill="#fff0dc" opacity=".55"/>
+</svg>

@@ -1,0 +1,66 @@
+================================================================
+Title				: phrantic
+Date				: 13th October 2003
+
+Author				: Rich "swelt" Jacques
+
+Email Address			: swelt@cpma.org.uk
+Website				: http://www.cpma.org.uk
+
+Description			: High pace Q3A tourney map
+
+		~~  OPTIMISED FOR CHALLENGE PROMODE  ~~
+			~ http://www.promode.org ~
+
+================================================================
+
+- Play Information -
+ : Make sure you have Quake III point release 1.31 or later.
+   (http://www.quake3arena.com/)
+ : Extract map_cpm24.pk3 from the zip into quake3/baseq3 folder.
+ : Find or start a dedicated server running the map
+ : or play vs bots /map cpm24
+
+- Level Information -
+Game type		: 1v1, ffa
+Single Player		: Yes
+Player load		: 1v1, 2 - 4
+Weapons			: SG, GL, 2xRL, PG, LG, Rail
+Stuff			: 2xYA, RA, MH
+
+- Construction -
+Editors used	: GTKRadiant
+Utilities used	: Q3Map2, Editpad
+
+- Notes -
+
+A new map from scratch, aimed to be a fast paced 1v1 map in CPM.
+The controlling player may well rack up some frags, but if they lose
+control, it can easily come back and bite them.
+
+For single player, with CPMA 1.2 bots, using the following commands:
+	/bot_challenge 1 (if you are man enough)
+	/addbot xaero XX (where XX is skill, up to 100)
+
+- Credits -
+: id Software for Quake, Quake 2, Quake 3
+	http://www.idsoftware.com
+: Lunaran for his texture sets (MKOxide + lun3dm4)
+	http://lunaran.fov120.com/
+: Cray for his rocks
+: Any other texture artists that have had their work jumbled up (oops!)
+: Everyone who has given me feedback (esp. mess, xone and endi)
+: Everyone who has played this level, cheers!
+
+- Links -
+
+CPMA Homepage		http://www.promode.org
+CPMA.org.uk		http://www.cpma.org.uk
+
+
+- Copyright / Permissions -
+You may not include or distribute this map in any sort of 
+commercial product without permission from the author. You may 
+not mass distribute this level via any non-electronic means, 
+including but not limited to compact disks, and floppy disks
+without permission from the author.

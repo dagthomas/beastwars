@@ -1,0 +1,44 @@
+================================================================
+unbalanced - cpm edition
+================================================================
+
+Title			: unbalanced
+Date         		: 25-01-2005
+Filename     		: map_cpm28.pk3
+Author       		: acid (germany)
+Email Address		: tehpwn@gmx.de
+Website			: http://www.planetquake.com/acid
+Description		: TDM, FFA, 1V1 map, originally designed for warsow (see www.warsow.net), reedited for Quake 3 and then further edited for CPMA 			  	  (www.promode.org)
+Additional Credits to   : id software, cha0s, blemish, swelt, ninemil and the whole warsow team
+			
+================================================================
+
+- Play Information -
+
+Players			: 2-x
+Bots			: yes
+Weapons			: 2 Shotguns, 2 Rocket Launchers, Grenade Launcher, Shaft, Rail
+
+-----------
+
+- Construction -
+
+Base                    : none
+Editor(s) used          : GTK Radiant 1.4
+Known Bugs              : bots seem to love the lift and behave very stupid. I've been trying to fix that for 3 days but it wouldn't get any better.
+Build Time              : layout took me months (many rebuilds and changes), graphics around 2 weeks
+Textures used		: id water texture, my own
+Models used		: none
+Compile machine         : XP1700+@2000+ with 512MB DDR Ram
+q3map compile Time      : the time it takes to make a cup of tea <- again!
+Brushes     		: who cares?
+
+- Additional Comments - 
+
+I recommend you to play the map with r_ignorehwgamma 1, as it looks a lot smoother then. The secret had to be removed for competitiveness. Play old "acid3dm5" when you are horny.
+
+- Copyright / Permissions -
+You may not include or distribute this map in/with any sort of commercial product without 
+permission from the author.  You may not mass distribute this level via any
+non-electronic means, including but not limited to compact disks, and floppy disks
+without permission from the author.

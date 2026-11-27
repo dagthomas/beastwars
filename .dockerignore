@@ -1,0 +1,7 @@
+node_modules
+maps
+.git
+test
+*.log
+cache/
+.claude

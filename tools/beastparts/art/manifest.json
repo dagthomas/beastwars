@@ -1,0 +1,1012 @@
+{
+ "arm.bulky.fore.L": {
+  "geo": "fefad9269eeaf10e:128",
+  "normal": "0ba7b85a80314e9f",
+  "tint": "2f4e898797861a77"
+ },
+ "arm.bulky.fore.R": {
+  "geo": "bc2ec8dc2484fff2:128",
+  "normal": "8d12258749ba4533",
+  "tint": "c0b4f9b800eaddca"
+ },
+ "arm.bulky.upper.L": {
+  "geo": "e00eca8e8ebe483f:256",
+  "normal": "1eeb238efa622c73",
+  "tint": "b9eeee3734a10c22"
+ },
+ "arm.bulky.upper.R": {
+  "geo": "3fe4086b7a2ccd94:256",
+  "normal": "f758d955171c825e",
+  "tint": "90a56ad78f10a87f"
+ },
+ "arm.normal.fore.L": {
+  "geo": "360ca5be7551ee84:128",
+  "normal": "acf2da1c22791641",
+  "tint": "1319aa1124f0e2a4"
+ },
+ "arm.normal.fore.R": {
+  "geo": "04dc72778eed8a58:128",
+  "normal": "d5b8cf67d5cac7e8",
+  "tint": "646dd9a6825a3f8f"
+ },
+ "arm.normal.upper.L": {
+  "geo": "1d2dea3b7479937b:128",
+  "normal": "06808019167f5b70",
+  "tint": "71c7eed741f7a90c"
+ },
+ "arm.normal.upper.R": {
+  "geo": "e14c3bf43f498423:128",
+  "normal": "6b21bb59715cf591",
+  "tint": "300ec40ecd46267b"
+ },
+ "arm.round.fore.L": {
+  "geo": "09dbc97138578dd3:128",
+  "normal": "ed054d7366480e27",
+  "tint": "0a01a6e7a24c624e"
+ },
+ "arm.round.fore.R": {
+  "geo": "b176f70f8f16bff3:128",
+  "normal": "aa119f92fef14106",
+  "tint": "9690da12bb2820bd"
+ },
+ "arm.round.upper.L": {
+  "geo": "79f699fe909ae37a:256",
+  "normal": "59aecc0bf5f861bf",
+  "tint": "b60dc432e4b101ae"
+ },
+ "arm.round.upper.R": {
+  "geo": "5084217fc3bd31dd:256",
+  "normal": "9c5e91dc41656c2f",
+  "tint": "04b097949764be70"
+ },
+ "arm.slim.fore.L": {
+  "geo": "0624453ebe74757f:128",
+  "normal": "33b54e60a97b1df2",
+  "tint": "c1a29259483c0e27"
+ },
+ "arm.slim.fore.R": {
+  "geo": "d6a94fbf6f76d433:128",
+  "normal": "3ffca63e24547447",
+  "tint": "b23b75ed655a3f7d"
+ },
+ "arm.slim.upper.L": {
+  "geo": "9eade5b3eca5c2d3:128",
+  "normal": "0090820b89865eb4",
+  "tint": "4abfb7d28e50a52d"
+ },
+ "arm.slim.upper.R": {
+  "geo": "5741e91c0c46e5be:128",
+  "normal": "5fedb69c170afb15",
+  "tint": "b3645bc67b24c39e"
+ },
+ "body.bulky.chest": {
+  "geo": "bc0d44c8665c6468:256",
+  "normal": "4a3ebd85e31d60ef",
+  "tint": "7e1f0426f8e5bdd9"
+ },
+ "body.bulky.neck": {
+  "geo": "59cb512733edd00a:128",
+  "normal": "956353e1dcf42e28",
+  "tint": "7f372722cbf316c9"
+ },
+ "body.bulky.spine": {
+  "geo": "65f7aec80d9fae44:256",
+  "normal": "9eec4921137c980c",
+  "tint": "cc7a7b61ecbf7212"
+ },
+ "body.normal.chest": {
+  "geo": "e0f7bed4cd04b5cb:256",
+  "normal": "5266d3540f7d781f",
+  "tint": "a3cbfad372e95f09"
+ },
+ "body.normal.neck": {
+  "geo": "447d52b6f643eaa8:128",
+  "normal": "ed05547b862994ae",
+  "tint": "4ae22665d40f75ee"
+ },
+ "body.normal.spine": {
+  "geo": "e9ae5eec61823c7d:256",
+  "normal": "3fde7babd6b2e510",
+  "tint": "4f3ce416a12a17b0"
+ },
+ "body.round.chest": {
+  "geo": "8e752c14e66916ca:256",
+  "normal": "2f5c6849794f9f15",
+  "tint": "010f660a58460726"
+ },
+ "body.round.neck": {
+  "geo": "4525b52ae8f9d27d:128",
+  "normal": "63f05e4e5d399c6e",
+  "tint": "124044a345e5d294"
+ },
+ "body.round.spine": {
+  "geo": "d236d67ca0e425dc:256",
+  "normal": "1271316196fb79cc",
+  "tint": "68d3950d76efa57b"
+ },
+ "body.slim.chest": {
+  "geo": "48576cac144cfb55:256",
+  "normal": "d4d6181a96f5a8c5",
+  "tint": "f17cad64d52e1dd5"
+ },
+ "body.slim.neck": {
+  "geo": "0fdcec4509744170:128",
+  "normal": "b93ce709727a1a38",
+  "tint": "4fc73ad1ffab19fd"
+ },
+ "body.slim.spine": {
+  "geo": "d3d1801a099161e5:256",
+  "normal": "66c4d7effef8f60b",
+  "tint": "15214bd8c0fc979a"
+ },
+ "ears.antlers.L": {
+  "geo": "d54c310666010a19:128",
+  "normal": "1b49adf535000298",
+  "tint": "0c6b36748b908a77"
+ },
+ "ears.antlers.R": {
+  "geo": "ae06546e6f8a16a9:128",
+  "normal": "1b49adf535000298",
+  "tint": "bd31286c3273170e"
+ },
+ "ears.horns.L": {
+  "geo": "9a0c674f9698e088:128",
+  "normal": "1b49adf535000298",
+  "tint": "ec15471a8794a8f8"
+ },
+ "ears.horns.R": {
+  "geo": "24962d2e92f94e08:128",
+  "normal": "1b49adf535000298",
+  "tint": "8feeed4b9d8742a2"
+ },
+ "ears.long.L": {
+  "geo": "97aef9194da5372a:128",
+  "normal": "1b49adf535000298",
+  "tint": "167509e30addb606"
+ },
+ "ears.long.R": {
+  "geo": "da57e112132c6798:128",
+  "normal": "1b49adf535000298",
+  "tint": "c12388b70f7aa58a"
+ },
+ "ears.pointy.L": {
+  "geo": "bfacb0ab169ee39b:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "eccde10a38331168"
+ },
+ "ears.pointy.R": {
+  "geo": "d71944c04710e645:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "400b1b9e9419ac44"
+ },
+ "ears.round.L": {
+  "geo": "dae13c462dc469e0:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "5fb267c572cbaf2c"
+ },
+ "ears.round.R": {
+  "geo": "b6d54d229aad8430:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "64bdfe16dc98c8bb"
+ },
+ "ears.small.L": {
+  "geo": "4d0be51de12856f6:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "fe983e2520d893b4"
+ },
+ "ears.small.R": {
+  "geo": "69715bf2ccdcfa38:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "c30c57fe2f5ff0da"
+ },
+ "foot.hooves": {
+  "geo": "a5cca9a78e808066:128",
+  "normal": "1b49adf535000298",
+  "tint": "e6abc075a68c9450"
+ },
+ "foot.long": {
+  "geo": "21b669cee8b1bcc7:128",
+  "normal": "1b49adf535000298",
+  "tint": "f65511c4ea1ad75b"
+ },
+ "foot.normal": {
+  "geo": "21b669cee8b1bcc7:128",
+  "normal": "1b49adf535000298",
+  "tint": "f65511c4ea1ad75b"
+ },
+ "foot.stubby": {
+  "geo": "21b669cee8b1bcc7:128",
+  "normal": "1b49adf535000298",
+  "tint": "f65511c4ea1ad75b"
+ },
+ "foot.talons": {
+  "geo": "0e89fc5d638e450b:128",
+  "normal": "1b49adf535000298",
+  "tint": "d796d3a3472094b3"
+ },
+ "gear.harness.belt.bulky": {
+  "geo": "fa30fae356d0e9f1:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "8eafb26a50f9eeff"
+ },
+ "gear.harness.belt.normal": {
+  "geo": "33c2769691315392:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "844077a30fd38af9"
+ },
+ "gear.harness.belt.round": {
+  "geo": "67bc74e305c8f208:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "8de9dba5380d900e"
+ },
+ "gear.harness.belt.slim": {
+  "geo": "fe02ef72b9e1dbc5:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "5379740df86c7f16"
+ },
+ "gear.harness.chest.bulky": {
+  "geo": "57a18fd7c7794ab9:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "1ceaffb4be355849"
+ },
+ "gear.harness.chest.normal": {
+  "geo": "4ae8df85851f0bb3:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "f2dbb344a399a662"
+ },
+ "gear.harness.chest.round": {
+  "geo": "e74a8e9222ce31d3:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "9f9ac68d9a1dbb8f"
+ },
+ "gear.harness.chest.slim": {
+  "geo": "da53dd043002459e:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "381fa9e662fdd022"
+ },
+ "gear.harness.knee.L": {
+  "geo": "bfa640def4c02b40:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "e32c2b5372ad9d2d"
+ },
+ "gear.harness.knee.R": {
+  "geo": "04fd5308e000f1b3:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "9c434c41814280a8"
+ },
+ "gear.mech.belt": {
+  "geo": "017c63d2c16cdb97:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "b1cd102b8646c339"
+ },
+ "gear.mech.bracer.L": {
+  "geo": "f61e7960ee3772b8:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "af5ec1d210b63d74"
+ },
+ "gear.mech.bracer.R": {
+  "geo": "2d8417a601d36324:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "63129e619d2135be"
+ },
+ "gear.mech.knee.L": {
+  "geo": "0aacebf1e1629638:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "6131a9661cad4adf"
+ },
+ "gear.mech.knee.R": {
+  "geo": "68738c4eb1d33230:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "e4914752090ba86d"
+ },
+ "gear.mech.shin.L": {
+  "geo": "07d340cebf24bb38:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "67888cddcb75caa3"
+ },
+ "gear.mech.shin.R": {
+  "geo": "76b75674bb5e8c46:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "071473eecc2bd6e8"
+ },
+ "gear.servo.ankle.L": {
+  "geo": "e29c005b637670f7:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "2b261f1aba49d67d"
+ },
+ "gear.servo.ankle.R": {
+  "geo": "ed1c74aede9a5197:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "8a428b2f4599ef5c"
+ },
+ "gear.servo.elbow.L": {
+  "geo": "7dc4563008864e12:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "579eb03e0de722d8"
+ },
+ "gear.servo.elbow.R": {
+  "geo": "ce5262abcb1ead84:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "b2c73dfd656659d1"
+ },
+ "gear.servo.knee.L": {
+  "geo": "352edad7da0760d6:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "13f4358eafb7855d"
+ },
+ "gear.servo.knee.R": {
+  "geo": "d9d6207d5e9b7e6a:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "b8365369c32b3a7c"
+ },
+ "gear.servo.upper.L": {
+  "geo": "7ed4aa24ba806bdd:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "24189ad03975fb61"
+ },
+ "gear.servo.upper.R": {
+  "geo": "6451741d6cadb0d7:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "2097d1fea6cfd993"
+ },
+ "gun.bfg.body": {
+  "geo": "a4a265fe3254a5ad:512:wear1",
+  "normal": "22bf64e7a3e5364d",
+  "tint": "a29bbe4f379f053a"
+ },
+ "gun.bfg.cage": {
+  "geo": "7c7ecaaae5e39cbe:256:wear1",
+  "normal": "92008d80ec62dde9",
+  "tint": "90b64e41452d2d73"
+ },
+ "gun.bfg.orb": {
+  "geo": "eb012df96f4b7ccd:256:wear1",
+  "normal": "f3973e47c012543e",
+  "tint": "f292c3e76bc43e30"
+ },
+ "gun.gl.body": {
+  "geo": "1260fddabd610353:512:wear1",
+  "normal": "6042b1196c2d4461",
+  "tint": "1bcc4f816b9f50b4"
+ },
+ "gun.gl.drum": {
+  "geo": "cf08dce540470c86:256:wear1",
+  "normal": "b8a44b103aeede62",
+  "tint": "6e97a58c6968f6a8"
+ },
+ "gun.gt.body": {
+  "geo": "a1902072b284088f:512:wear1",
+  "normal": "0229fd2eed31f588",
+  "tint": "15f945b6f094f15c"
+ },
+ "gun.gt.raker": {
+  "geo": "86c10b4a23943f08:32:wear1",
+  "normal": "151b31578591720d",
+  "tint": "9be48372ba772321"
+ },
+ "gun.gt.tooth": {
+  "geo": "11add5cf21ef3a09:64:wear1",
+  "normal": "06bf5db1cfa077c9",
+  "tint": "9bf09e849783246d"
+ },
+ "gun.lg.arc": {
+  "geo": "6c50c289b292d1b8:128:wear1",
+  "normal": "2cc4f8cd1faa952f",
+  "tint": "ee1f624de56e2e82"
+ },
+ "gun.lg.body": {
+  "geo": "ca9a98d748c011ae:512:wear1",
+  "normal": "ce1488a32c35456d",
+  "tint": "cf048ebb97a0fb6b"
+ },
+ "gun.lg.prong": {
+  "geo": "84a3efebc7a73709:128:wear1",
+  "normal": "166dae866ef6325b",
+  "tint": "29f46c757ac34e24"
+ },
+ "gun.mg.body": {
+  "geo": "b5becc6f9fbe56bd:512:wear1",
+  "normal": "a315c483c18db19e",
+  "tint": "6fa99c45c6cf31f0"
+ },
+ "gun.mg.spin": {
+  "geo": "f55f4c4059114a73:256:wear1",
+  "normal": "9e2d9f5ac49ea399",
+  "tint": "cc4269c7a8b0e2d1"
+ },
+ "gun.pg.body": {
+  "geo": "9b5ea320a79b57aa:512:wear1",
+  "normal": "edd77f9af7f15343",
+  "tint": "39e32093bfb15e44"
+ },
+ "gun.rg.body": {
+  "geo": "859276a1a2ba100b:512:wear1",
+  "normal": "a8d33edc1962614a",
+  "tint": "c4c44650ec4a7132"
+ },
+ "gun.rg.coil": {
+  "geo": "7a4f68a94d77920d:128:wear1",
+  "normal": "5a174aea340a3f6e",
+  "tint": "3de01d0f0ad0c02c"
+ },
+ "gun.rl.body": {
+  "geo": "e493e6f9ed1036a8:512:wear1",
+  "normal": "7894c8eda63a1c8c",
+  "tint": "3633111b4beea618"
+ },
+ "gun.rl.jaw": {
+  "geo": "8a05bded5dc3f88e:256:wear1",
+  "normal": "a3279bcbc5e7b766",
+  "tint": "1eb5a6447fe7fbaf"
+ },
+ "gun.sg.body": {
+  "geo": "7c45aee11afc98db:512:wear1",
+  "normal": "9cb7d118182fef2c",
+  "tint": "ad6760de22a334da"
+ },
+ "gun.sg.pump": {
+  "geo": "c28621a11ece68fe:256:wear1",
+  "normal": "a727e5511ec8a4eb",
+  "tint": "b59813fab3639c90"
+ },
+ "hand.std.L": {
+  "geo": "e62c8d533ed179d4:128",
+  "normal": "1b49adf535000298",
+  "tint": "62ff2418b83797bc"
+ },
+ "hand.std.R": {
+  "geo": "30bc09947611544d:128",
+  "normal": "1b49adf535000298",
+  "tint": "0bf26436fa5ae720"
+ },
+ "head.bear.jaw": {
+  "geo": "3163718b944cc54e:128",
+  "normal": "2c5f62579840d8e4",
+  "tint": "19cb422ecfbdbad1"
+ },
+ "head.bear.nose": {
+  "geo": "83f86bc6be4dbedf:32",
+  "normal": "656f954340a8b507",
+  "tint": "478715a1d2f9af07"
+ },
+ "head.bear.skull": {
+  "geo": "7cbaf8f42dfcfb67:256",
+  "normal": "c6be7d304eccbfaa",
+  "tint": "d2a1de28bd33481f"
+ },
+ "head.bear.snout": {
+  "geo": "8225328e489663e7:128",
+  "normal": "c209bc4924663c6a",
+  "tint": "5bc4f0cc9a39219f"
+ },
+ "head.boar.jaw": {
+  "geo": "526de6c4f57552e0:128",
+  "normal": "d86d253d7d1e5436",
+  "tint": "74c00424e1e8c25f"
+ },
+ "head.boar.nose": {
+  "geo": "95e717dbb7d16576:128",
+  "normal": "1b49adf535000298",
+  "tint": "9b52d84d57b4fc89"
+ },
+ "head.boar.skull": {
+  "geo": "ad4883eb38f9a90b:256",
+  "normal": "830d783a89d323ef",
+  "tint": "d8fa18810b89b2a0"
+ },
+ "head.boar.snout": {
+  "geo": "7b814a57a3fa8fe5:128",
+  "normal": "94c6fcc5b3c9765b",
+  "tint": "cbf27fe37f34e8d2"
+ },
+ "head.cat.jaw": {
+  "geo": "e62724526dc1ae4b:128",
+  "normal": "4ee6c31aac906558",
+  "tint": "f9c2c285ad24336d"
+ },
+ "head.cat.nose": {
+  "geo": "a496e70bb18cf855:32",
+  "normal": "656f954340a8b507",
+  "tint": "6e40cfa75584d387"
+ },
+ "head.cat.skull": {
+  "geo": "b04190419c8f1ffa:256",
+  "normal": "e3065554f7bda82f",
+  "tint": "9fdc3e27e2a5ebe7"
+ },
+ "head.cat.snout": {
+  "geo": "43d9955a0aaff519:128",
+  "normal": "fba55e27c438d16c",
+  "tint": "b8f30ecb6824d724"
+ },
+ "head.croc.jaw": {
+  "geo": "52efae29fb56d8d6:128",
+  "normal": "4210a59f0a249a41",
+  "tint": "887f9f9dee262d82"
+ },
+ "head.croc.skull": {
+  "geo": "6a09902234cb6ecd:256",
+  "normal": "9ae264b1058d2ff9",
+  "tint": "5ab63db6abbac92e"
+ },
+ "head.croc.snout": {
+  "geo": "57599bf54ccab9a8:256",
+  "normal": "559b4b9b315ab7b4",
+  "tint": "c0d8e44a3aa341b3"
+ },
+ "head.deer.jaw": {
+  "geo": "48690ceeecd41176:128",
+  "normal": "40d0adae246dbd18",
+  "tint": "31647f42687a29ca"
+ },
+ "head.deer.nose": {
+  "geo": "8e1ace327b2b5819:32",
+  "normal": "656f954340a8b507",
+  "tint": "f461c337e6feaa9d"
+ },
+ "head.deer.skull": {
+  "geo": "2d350877f2e53e7a:256",
+  "normal": "ef17f8f2e937cd0e",
+  "tint": "e62408c58e4c6881"
+ },
+ "head.deer.snout": {
+  "geo": "21742f0c46a6aba9:128",
+  "normal": "9a0fbe764b7bdf4a",
+  "tint": "25524dac31dad3a3"
+ },
+ "head.fish.skull": {
+  "geo": "c85fddcceaf73d26:256",
+  "normal": "42309536dcbff914",
+  "tint": "d0cd21fac9279a6e"
+ },
+ "head.fox.jaw": {
+  "geo": "735458e8b4c74a19:128",
+  "normal": "4a2ccd351385bebc",
+  "tint": "95c27516f3eba293"
+ },
+ "head.fox.nose": {
+  "geo": "bb9e2ee9a176f90b:32",
+  "normal": "656f954340a8b507",
+  "tint": "798310795125927f"
+ },
+ "head.fox.skull": {
+  "geo": "3339a8d283a2df9e:256",
+  "normal": "a79f97e7268cd251",
+  "tint": "4573576ab7284f24"
+ },
+ "head.fox.snout": {
+  "geo": "a2191ddc4c319195:128",
+  "normal": "b6cdb3e9a886df03",
+  "tint": "c45d7f27d06c8116"
+ },
+ "head.frog.jaw": {
+  "geo": "db3a38ee4e305226:128",
+  "normal": "c02067c96eaaebc3",
+  "tint": "aed9caee78dec472"
+ },
+ "head.frog.skull": {
+  "geo": "1573b091c57cf594:256",
+  "normal": "db0847418342ee4c",
+  "tint": "25078c3e456f0782"
+ },
+ "head.hawk.jaw": {
+  "geo": "2a168b80174c2a9d:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "c1b6298213569122"
+ },
+ "head.hawk.nose": {
+  "geo": "ed7280118d576916:128",
+  "normal": "1b49adf535000298",
+  "tint": "309874dbf6466b67"
+ },
+ "head.hawk.skull": {
+  "geo": "d0a6e5cf7da0d9cb:256",
+  "normal": "ba691cdb7182c806",
+  "tint": "b9f94483628a3956"
+ },
+ "head.owl.jaw": {
+  "geo": "d463d0ebfecd025c:32",
+  "normal": "656f954340a8b507",
+  "tint": "0bc438baec67135e"
+ },
+ "head.owl.nose": {
+  "geo": "226c256c0edc7c62:64",
+  "normal": "2c5860c8597f18df",
+  "tint": "c63148974df5b5a7"
+ },
+ "head.owl.skull": {
+  "geo": "f2e2a2c4747651ae:256",
+  "normal": "df9978533bebce28",
+  "tint": "c1112edae8b319b2"
+ },
+ "head.panda.jaw": {
+  "geo": "3163718b944cc54e:128",
+  "normal": "2c5f62579840d8e4",
+  "tint": "19cb422ecfbdbad1"
+ },
+ "head.panda.nose": {
+  "geo": "83f86bc6be4dbedf:32",
+  "normal": "656f954340a8b507",
+  "tint": "478715a1d2f9af07"
+ },
+ "head.panda.skull": {
+  "geo": "7cbaf8f42dfcfb67:256",
+  "normal": "c6be7d304eccbfaa",
+  "tint": "d2a1de28bd33481f"
+ },
+ "head.panda.snout": {
+  "geo": "8225328e489663e7:128",
+  "normal": "c209bc4924663c6a",
+  "tint": "5bc4f0cc9a39219f"
+ },
+ "head.rabbit.jaw": {
+  "geo": "27d4020bc6096f26:128",
+  "normal": "6b102d5d69b3e28e",
+  "tint": "b70559a4e5f857d2"
+ },
+ "head.rabbit.nose": {
+  "geo": "1fb44c7e0f8bbeb5:32",
+  "normal": "656f954340a8b507",
+  "tint": "9496e431e4f07f39"
+ },
+ "head.rabbit.skull": {
+  "geo": "8443d7e379fef491:256",
+  "normal": "7c811193b31c0218",
+  "tint": "d3aaf8c91e58b6a5"
+ },
+ "head.rabbit.snout": {
+  "geo": "65ea66ad73cee7f7:128",
+  "normal": "83d73e8c160a4de6",
+  "tint": "0a6fa53dcf276deb"
+ },
+ "head.wolf.jaw": {
+  "geo": "0f4d416486a838b2:128",
+  "normal": "4e233bf93ddc5c79",
+  "tint": "a43b18d0d01fb256"
+ },
+ "head.wolf.nose": {
+  "geo": "9a60d7e317670017:32",
+  "normal": "656f954340a8b507",
+  "tint": "798310795125927f"
+ },
+ "head.wolf.skull": {
+  "geo": "a885ae90f86ca867:256",
+  "normal": "215ecc89332fa9c8",
+  "tint": "02e57afbba209e3a"
+ },
+ "head.wolf.snout": {
+  "geo": "726ef866ef3191dc:128",
+  "normal": "bd17e71cda672520",
+  "tint": "e50698e98ea1ae89"
+ },
+ "item.ammo_bfg.body": {
+  "geo": "8da5407a7697be24:128:wear1",
+  "normal": "45764869622a0996",
+  "tint": "abea33df41e0fdf8"
+ },
+ "item.ammo_gl.body": {
+  "geo": "3697e5a2664a5298:128:wear1",
+  "normal": "07ae37e18b57074a",
+  "tint": "a8b99060c8ad3bf6"
+ },
+ "item.ammo_lg.body": {
+  "geo": "0c3966edad9eeae9:128:wear1",
+  "normal": "07fdadf2977b0b8f",
+  "tint": "f4f0df9f068aa5bd"
+ },
+ "item.ammo_mg.body": {
+  "geo": "739483a59b46bbf2:128:wear1",
+  "normal": "f0ad08e0893ec1fe",
+  "tint": "2e94812fefa5dff7"
+ },
+ "item.ammo_pg.body": {
+  "geo": "35468257a3660d58:128:wear1",
+  "normal": "74a38e607b62d3ba",
+  "tint": "36738859a380d45e"
+ },
+ "item.ammo_rg.body": {
+  "geo": "38e136665b4eba1c:128:wear1",
+  "normal": "e408724a430ef567",
+  "tint": "4627544a5e44f4cb"
+ },
+ "item.ammo_rl.body": {
+  "geo": "b1cef4a1eb3d5955:128:wear1",
+  "normal": "b57000367c6508fb",
+  "tint": "272a79b61e63155e"
+ },
+ "item.ammo_sg.body": {
+  "geo": "f4535a5d9fedd76b:128:wear1",
+  "normal": "6f2ff16c8d42198d",
+  "tint": "c057f302301dcfe4"
+ },
+ "item.armor100.body": {
+  "geo": "31db91f7e01b62fd:128:wear1",
+  "normal": "1dae97c6b1fbc932",
+  "tint": "186cb9b606f8ee85"
+ },
+ "item.armor25.body": {
+  "geo": "cacf029a8a969f71:128:wear1",
+  "normal": "5d7a50c438a45056",
+  "tint": "d004885bf280f8c1"
+ },
+ "item.armor50.body": {
+  "geo": "cacf029a8a969f71:128:wear1",
+  "normal": "5d7a50c438a45056",
+  "tint": "d004885bf280f8c1"
+ },
+ "item.battlesuit.body": {
+  "geo": "273936e11f06b025:128:wear1",
+  "normal": "8323f3df6c3f1219",
+  "tint": "b16cdde7658c3c2a"
+ },
+ "item.flight.body": {
+  "geo": "d105b719ce3b6973:128:wear1",
+  "normal": "65e59fcd3a38b5be",
+  "tint": "6d2789c30a517ef8"
+ },
+ "item.flight.wingL": {
+  "geo": "48e6c7e837e6b545:128:wear1",
+  "normal": "81aec635e01b718a",
+  "tint": "b531431b37ba79a7"
+ },
+ "item.flight.wingR": {
+  "geo": "b599b252624b8aa8:128:wear1",
+  "normal": "c747ce6c48144655",
+  "tint": "5e75ab50dc81d304"
+ },
+ "item.haste.body": {
+  "geo": "f21ef3f877fedd65:128:wear1",
+  "normal": "225403d48f0e724c",
+  "tint": "e818f558cd07a236"
+ },
+ "item.health25.body": {
+  "geo": "a4c82db5c57bb13e:128:wear1",
+  "normal": "b4dc6dc771275faa",
+  "tint": "dfa07600b3b22882"
+ },
+ "item.health5.body": {
+  "geo": "1594cbc49b6b17a5:128:wear1",
+  "normal": "de5d69a37980b22f",
+  "tint": "20d51be7c0b0a15f"
+ },
+ "item.health50.body": {
+  "geo": "8dfa9c48d4661b05:128:wear1",
+  "normal": "e44a198f3a5153af",
+  "tint": "471af9f74c861f66"
+ },
+ "item.invis.body": {
+  "geo": "c0e414790325d6a9:128:wear1",
+  "normal": "d2a7b5219a29fc20",
+  "tint": "4458e82d5f57359f"
+ },
+ "item.invis.eye": {
+  "geo": "e0d277ecaa99fc2b:128:wear1",
+  "normal": "187cdfe0c9782781",
+  "tint": "85d6e4a5d6277240"
+ },
+ "item.mega.body": {
+  "geo": "eb9884801e0ede78:128:wear1",
+  "normal": "2ac257c6604de698",
+  "tint": "04354fbd215730a4"
+ },
+ "item.mega.body.001": {
+  "geo": "11e16914550d4077:128:wear1",
+  "normal": "74c54b2e5cba1dd3",
+  "tint": "31af6a0df86aa7e9"
+ },
+ "item.quad.body": {
+  "geo": "5c73ae2b8bd7091a:128:wear1",
+  "normal": "e69146b45a399e17",
+  "tint": "7cc233e58b6fa364"
+ },
+ "item.quad.shards": {
+  "geo": "ac05e5e99396fedb:128",
+  "normal": "1b49adf535000298",
+  "tint": "3dc4996dc5cc3b10"
+ },
+ "item.regen.body": {
+  "geo": "062cbe8632b4d35e:128:wear1",
+  "normal": "3cb95dc19316fb0e",
+  "tint": "47cf022c1aba382f"
+ },
+ "item.regen.heart": {
+  "geo": "a4c2a8d5994eeaf1:128:wear1",
+  "normal": "b0b2490b8ae8eb0e",
+  "tint": "906f35c0756bb7c4"
+ },
+ "item.shard.body": {
+  "geo": "fd6176e4586dd0dc:128:wear1",
+  "normal": "b4aa8a23e33f6379",
+  "tint": "720e6bad57a359b2"
+ },
+ "leg.hooves.shin.L": {
+  "geo": "b1575d65f1acaaef:128",
+  "normal": "787fdddf1fe345e4",
+  "tint": "a7bc4e0b6c94be2b"
+ },
+ "leg.hooves.shin.R": {
+  "geo": "740d2b1d86760922:128",
+  "normal": "90d5a2827c98ac26",
+  "tint": "e48746ab0bef46fe"
+ },
+ "leg.hooves.thigh.L": {
+  "geo": "26434b11771fd381:256",
+  "normal": "f1293cc0809358f2",
+  "tint": "8406dad68c5b57c8"
+ },
+ "leg.hooves.thigh.R": {
+  "geo": "0a9438a6969baa18:256",
+  "normal": "a8440f8a304a6b91",
+  "tint": "39fc6b45f63153b7"
+ },
+ "leg.long.shin.L": {
+  "geo": "f5c8884ac409855d:128",
+  "normal": "c4dd71fdd0a14b28",
+  "tint": "d2970da8c3e996e0"
+ },
+ "leg.long.shin.R": {
+  "geo": "1236ec9aee3691e3:128",
+  "normal": "6dbbb8f1eddb074e",
+  "tint": "a6f1efc4c36ccd90"
+ },
+ "leg.long.thigh.L": {
+  "geo": "35fbf4a044a8e1a7:256",
+  "normal": "c8ceb860b687b3ef",
+  "tint": "80dc58d60a9aa518"
+ },
+ "leg.long.thigh.R": {
+  "geo": "1333b00b062ddb67:256",
+  "normal": "35b3fe3ef784e2ea",
+  "tint": "3ef1d0d4c5dad07c"
+ },
+ "leg.normal.shin.L": {
+  "geo": "02aa0d4f9c4fa560:128",
+  "normal": "e944da0a3df1bfe1",
+  "tint": "19fbd7d1b08db51b"
+ },
+ "leg.normal.shin.R": {
+  "geo": "085fae43bdf593cd:128",
+  "normal": "f782224ab71d5d25",
+  "tint": "6380e2b21149042e"
+ },
+ "leg.normal.thigh.L": {
+  "geo": "f631098768735c79:256",
+  "normal": "e1dbb2615b452996",
+  "tint": "45b6ec117b3ab1af"
+ },
+ "leg.normal.thigh.R": {
+  "geo": "3e986b7824df2703:256",
+  "normal": "6fea7fac42ced399",
+  "tint": "be735f643f3993b3"
+ },
+ "leg.stubby.shin.L": {
+  "geo": "1d2be27ec99a8846:128",
+  "normal": "958c939a41fbe698",
+  "tint": "8eeaf31109821eba"
+ },
+ "leg.stubby.shin.R": {
+  "geo": "1a7c7b5edb1d8ad2:128",
+  "normal": "336ec176c258a4e6",
+  "tint": "ff630f36d1139740"
+ },
+ "leg.stubby.thigh.L": {
+  "geo": "d41be60f8f82c807:256",
+  "normal": "c6fdaa7a12c84587",
+  "tint": "d8432976d76cf865"
+ },
+ "leg.stubby.thigh.R": {
+  "geo": "1b406015111097f0:256",
+  "normal": "4b48b934ddff2337",
+  "tint": "6d38c35afedd6df0"
+ },
+ "leg.talons.shin.L": {
+  "geo": "0d049eee2a547de2:128",
+  "normal": "68a68159f64c91aa",
+  "tint": "251a9db5de144290"
+ },
+ "leg.talons.shin.R": {
+  "geo": "b22de3672e69dd06:128",
+  "normal": "b971b57bf1fd1ab4",
+  "tint": "361467f962341d87"
+ },
+ "leg.talons.thigh.L": {
+  "geo": "a11b4d6f6610b554:256",
+  "normal": "3606dda785bc8134",
+  "tint": "14dcc4f08cb02bc9"
+ },
+ "leg.talons.thigh.R": {
+  "geo": "99a39ee1d2c8b7ec:256",
+  "normal": "fb850d9de332c4fd",
+  "tint": "9b7cf7128868de13"
+ },
+ "tail.bushy.0": {
+  "geo": "17ac1e48aef01bc4:128",
+  "normal": "27e188889ea1c56d",
+  "tint": "b0956f2d5479b110"
+ },
+ "tail.bushy.1": {
+  "geo": "ead7552da43ce6c2:128",
+  "normal": "3297c04a1ce79629",
+  "tint": "c5c910b6502c097d"
+ },
+ "tail.bushy.2": {
+  "geo": "3556cff938cbf584:128",
+  "normal": "840015e99dc1c64d",
+  "tint": "5c4241ab977e67cc"
+ },
+ "tail.bushy.3": {
+  "geo": "086802f6f066b763:128",
+  "normal": "da7757d9ad47c29f",
+  "tint": "16a46f7459d3cd1f"
+ },
+ "tail.fishtail.0": {
+  "geo": "e34278d124fc6e3d:256",
+  "normal": "2c1301705b0df3ed",
+  "tint": "ac04ba84957abb41"
+ },
+ "tail.fishtail.1": {
+  "geo": "0a505f204b3fa8e1:128",
+  "normal": "255cef4c694a20f1",
+  "tint": "cce4b43ccdd75181"
+ },
+ "tail.fishtail.2": {
+  "geo": "46e8bcd04d3fc727:64",
+  "normal": "f81c1350478264bd",
+  "tint": "81159476f4e930e3"
+ },
+ "tail.lizard.0": {
+  "geo": "9a4d15e2fa6211fa:256",
+  "normal": "a760eb0a3e129058",
+  "tint": "88d6b10f33c60460"
+ },
+ "tail.lizard.1": {
+  "geo": "925761248a53f299:128",
+  "normal": "8cc68d90224bd1f2",
+  "tint": "7cce18478e9467d2"
+ },
+ "tail.lizard.2": {
+  "geo": "c52492eb173eb886:128",
+  "normal": "d393c9cd3b7b1d11",
+  "tint": "076496abde9a647c"
+ },
+ "tail.lizard.3": {
+  "geo": "83be29813e3d49db:64",
+  "normal": "a668d779f8b85c97",
+  "tint": "b18dc550750cfd9d"
+ },
+ "tail.long.0": {
+  "geo": "af407e806f1fd43e:128",
+  "normal": "0e00e93036abff83",
+  "tint": "60eedfe5aea20009"
+ },
+ "tail.long.1": {
+  "geo": "1b76effae9cef8aa:128",
+  "normal": "a3e697ed311f214d",
+  "tint": "41bc7a639c14e0a5"
+ },
+ "tail.long.2": {
+  "geo": "f3fdf036837d0f07:64",
+  "normal": "08fd5cdd8996575c",
+  "tint": "ff09febdef0c1deb"
+ },
+ "tail.long.3": {
+  "geo": "6f056864cd4bdcae:128",
+  "normal": "35a5523ed0b57527",
+  "tint": "edd174ee9c13ab8c"
+ },
+ "tail.thin.0": {
+  "geo": "8b9d42313a1f1ffd:64",
+  "normal": "7fb54a0ea409b101",
+  "tint": "d91fecb00e7f671b"
+ },
+ "tail.thin.1": {
+  "geo": "4a6a695fd8e871bb:64",
+  "normal": "6839383551bfd58e",
+  "tint": "5b2801edef6d1549"
+ },
+ "tail.thin.2": {
+  "geo": "f09ca7ab74d0015e:64",
+  "normal": "7527bf3185c8c030",
+  "tint": "033b97cf6a9bb7ac"
+ }
+}

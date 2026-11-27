@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="en" class="booting menu-pending">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beastwars · Animal arena shooter with Quake 3 movement</title>
+<meta name="description" content="A low-poly animal arena shooter in your browser. Quake 3 movement, rockets, rails and lightning, bots, and FFA, TDM, CTF, 1v1 and Rocket Arena on classic community maps. Free, no install.">
+<link rel="canonical" href="https://beastwars.dagthom.as/">
+<meta name="theme-color" content="#ff7a1a">
+<meta name="color-scheme" content="dark">
+<!-- link previews: Discord, Slack, Facebook, iMessage... (Open Graph) and X -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Beastwars">
+<meta property="og:title" content="Beastwars · Animal arena shooter with Quake 3 movement">
+<meta property="og:description" content="Low-poly beasts, Quake 3 movement, rockets, rails and lightning. FFA, TDM, CTF, 1v1 and Rocket Arena. Free in your browser.">
+<meta property="og:url" content="https://beastwars.dagthom.as/">
+<meta property="og:image" content="https://beastwars.dagthom.as/og-image.jpg?v=2">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Three beasts in a Quake 3 arena aiming a shotgun, a BFG and a lightning gun at the viewer, over the Beastwars logo">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Beastwars · Animal arena shooter with Quake 3 movement">
+<meta name="twitter:description" content="Low-poly beasts, Quake 3 movement, rockets, rails and lightning. Free in your browser.">
+<meta name="twitter:image" content="https://beastwars.dagthom.as/og-image.jpg?v=2">
+<meta name="twitter:image:alt" content="Three beasts in a Quake 3 arena aiming a shotgun, a BFG and a lightning gun at the viewer, over the Beastwars logo">
+<!-- icons and install -->
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Beastwars">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "VideoGame",
+  "name": "Beastwars",
+  "url": "https://beastwars.dagthom.as/",
+  "image": "https://beastwars.dagthom.as/og-image.jpg?v=2",
+  "description": "A low-poly animal arena shooter in the browser with Quake 3 movement, bots and classic community maps.",
+  "genre": ["Arena shooter", "First-person shooter"],
+  "gamePlatform": "Web browser",
+  "applicationCategory": "Game",
+  "operatingSystem": "Any",
+  "playMode": ["SinglePlayer", "MultiPlayer"],
+  "numberOfPlayers": { "@type": "QuantitativeValue", "minValue": 1, "maxValue": 16 },
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<!-- the loader's big number: in hand before it is first drawn (see #boot.font-ok) -->
+<link rel="preload" href="/vendor/fonts/teko/files/teko-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<!-- boot fetches (tools/bootpreload.mjs): the pedestal beast's downloads, started with the page -->
+<link rel="preload" href="/models/beastparts.glb" as="fetch" crossorigin>
+<!-- /boot fetches -->
+<link rel="stylesheet" href="style.css">
+<script defer crossorigin="anonymous" src="https://umami.dagthom.as/script.js" data-website-id="e6c4276b-38cf-4085-828f-a7402024e763" data-domains="beastwars.dagthom.as"></script>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+</head>
+<body>
+<!-- ============ BOOT LOADER ============ -->
+<div id="boot" role="progressbar" aria-label="Loading Beastwars" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+  <div class="boot-logo">BEAST<b>WARS</b></div>
+  <div class="boot-pct"><span id="boot-num">0</span><small>%</small></div>
+  <div class="boot-bar"><i id="boot-fill"></i></div>
+  <ol class="boot-steps" id="boot-steps"></ol>
+  <div class="boot-label" id="boot-label">Loading</div>
+</div>
+<script>
+// Boot loader: a checklist of everything between the first byte and a
+// smooth menu. The interface step counts modules, css and fonts as they
+// arrive; main.js reports the others through window.__boot.step(). The
+// menu appears once every step is done; shader compiles get a few seconds
+// (main.js SHADER_WAIT_MS), then the menu shows and the beast preview waits for them.
+(() => {
+  const root = document.documentElement, el = document.getElementById('boot');
+  const num = document.getElementById('boot-num'), fill = document.getElementById('boot-fill');
+  const list = document.getElementById('boot-steps'), label = document.getElementById('boot-label');
+  // [id, label, share of the big number]
+  const STEPS = [
+    ['ui', 'Interface & fonts', 0.5],
+    ['shaders', 'Preparing graphics', 0.3],
+    ['lobby', 'Server & arenas', 0.2],
+  ];
+  const steps = {};
+  for (const [id, name, w] of STEPS) {
+    const li = document.createElement('li');
+    li.dataset.state = 'wait';
+    li.innerHTML = '<span class="bs-dot"></span><span class="bs-name"></span><span class="bs-detail"></span><span class="bs-val"></span><span class="bs-bar"><i></i></span>';
+    li.querySelector('.bs-name').textContent = name;
+    list.appendChild(li);
+    steps[id] = { li, w, p: 0, shown: 0, bar: li.querySelector('.bs-bar i'), val: li.querySelector('.bs-val'), detail: li.querySelector('.bs-detail') };
+  }
+  // step(id, fraction 0..1 or true when done, optional detail text)
+  function step(id, p, detail) {
+    const s = steps[id];
+    if (!s) return;
+    s.p = Math.max(s.p, p === true ? 1 : Math.min(1, p || 0));
+    if (detail != null) s.detail.textContent = detail;
+    s.li.dataset.state = s.p >= 1 ? 'done' : 'run';
+    if (s.p >= 1) s.detail.textContent = detail ?? '';
+  }
+  const EXPECTED = 50; // roughly: the module graph, three.js + addons, css and fonts
+  let files = 0, shown = 0, finishing = null;
+  try {
+    new PerformanceObserver((entries) => {
+      for (const e of entries.getEntries()) if (/\.(js|css|woff2)(\?|$)/.test(e.name)) files++;
+      if (steps.ui.p < 1) step('ui', Math.min(0.95, files / EXPECTED), `${files} files`);
+    }).observe({ type: 'resource', buffered: true });
+  } catch { step('ui', 0.05); }
+  function tick() {
+    let target = 0;
+    for (const k in steps) {
+      const s = steps[k];
+      // a running step whose work can't report progress (a GPU compile)
+      // still creeps a little, so it never looks frozen
+      const goal = s.li.dataset.state === 'run' ? Math.max(s.p, Math.min(s.p + 0.25, 0.95, s.shown + 0.0015)) : s.p;
+      s.shown += (goal - s.shown) * 0.2;
+      if (Math.abs(goal - s.shown) < 0.002) s.shown = goal;
+      target += s.shown * s.w;
+      s.bar.style.transform = `scaleX(${s.shown})`;
+      s.val.textContent = s.li.dataset.state === 'run' ? Math.floor(s.shown * 100) + '%' : '';
+    }
+    if (finishing) shown = Math.min(1, shown + (1 - shown) * 0.18 + 0.004);
+    else shown += (Math.min(0.99, target) - shown) * 0.15;
+    const p = Math.floor(shown * 100);
+    num.textContent = p;
+    el.setAttribute('aria-valuenow', p);
+    fill.style.transform = `scaleX(${shown})`;
+    if (finishing && shown >= 1) { finishing(); return; }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+  // the number is drawn in Teko from the start: on a slow connection Chrome
+  // would show a wide fallback first and the number would shrink mid-load
+  const fontOk = () => el.classList.add('font-ok');
+  document.fonts?.load('600 1em Teko').then(fontOk, fontOk);
+  setTimeout(fontOk, 4000);
+  // a part of the game that didn't arrive (a dropped request, or the server
+  // restarting for a new version) stops main.js from ever starting: say so
+  // and try again, rather than sitting at the same number for good
+  let lastMove = performance.now(), lastShown = -1, failed = false;
+  setInterval(() => {
+    if (failed || finishing) return;
+    const n = num.textContent;
+    if (n !== lastShown) { lastShown = n; lastMove = performance.now(); return; }
+    if (performance.now() - lastMove > 20000) label.textContent = 'Slow connection, still loading';
+  }, 1000);
+  function fail() {
+    if (failed) return;
+    failed = true;
+    el.classList.add('failed');
+    let tries = 0;
+    try { tries = Number(sessionStorage.getItem('bw-boot-retry')) || 0; sessionStorage.setItem('bw-boot-retry', tries + 1); } catch {}
+    let wait = Math.min(30, 5 * (tries + 1));
+    const show = () => { label.textContent = `Couldn't load the game: the server may be updating to a new version. Retrying in ${wait} s`; };
+    show();
+    const t = setInterval(() => { if (--wait <= 0) { clearInterval(t); location.reload(); } else show(); }, 1000);
+  }
+  let finished = null;
+  window.__boot = {
+    step,
+    fail,
+    say(text) { label.textContent = text; }, // the pulsing line under the list
+    // runs the number up to 100, then fades the loader; resolves as it starts fading
+    done() {
+      finished ??= new Promise((resolve) => {
+        for (const k in steps) if (steps[k].p < 1) step(k, true);
+        label.textContent = 'Ready';
+        try { sessionStorage.removeItem('bw-boot-retry'); } catch {}
+        finishing = () => {
+          el.classList.add('hit');
+          setTimeout(() => {
+            el.classList.add('out');
+            root.classList.remove('booting');
+            resolve();
+            setTimeout(() => el.remove(), 1000);
+          }, 320);
+        };
+      });
+      return finished;
+    },
+  };
+  // never trap the page behind the loader if main.js fails to start (a
+  // first visit's shader warm-up on a slow GPU can take a while)
+  setTimeout(() => window.__boot.done().then(() => root.classList.remove('menu-pending')), 90000);
+})();
+</script>
+<canvas id="view"></canvas>
+<!-- the menu's backdrop: drifting ember light (CSS only, no shaders to compile); main.js menuLoop hides it while the canvas is in use -->
+<div id="menu-backdrop" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+<!-- ============ MENU ============ -->
+<div id="menu" class="screen menu">
+  <div class="menu-shade"></div>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" data-text="BEASTWARS">BEAST<b>WARS</b></div>
+      <div class="brand-sub">ARENA · Q3 MOVEMENT</div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-tab="play"><span class="tab-ico" data-ico="play"></span>Play</button>
+      <button class="tab" data-tab="beast"><span class="tab-ico" data-ico="paw"></span>Beast</button>
+      <button class="tab" data-tab="settings"><span class="tab-ico" data-ico="gear"></span>Settings</button>
+      <button class="tab" data-tab="hud"><span class="tab-ico" data-ico="hud"></span>HUD</button>
+      <button class="tab" data-tab="mouse"><span class="tab-ico" data-ico="mouse"></span>Mouse</button>
+      <span class="tab-ink" id="tab-ink"></span>
+    </nav>
+    <div class="top-right">
+      <button class="icon-btn" id="intro-btn" title="Watch the intro" aria-label="Watch the intro"><span data-ico="play"></span></button>
+      <button class="icon-btn" id="sfx-btn" title="Menu sound effects on/off" aria-label="Toggle menu sound effects"><span data-ico="sound"></span></button>
+      <button class="icon-btn" id="music-btn" title="Menu music on/off" aria-label="Toggle menu music"><span data-ico="music"></span></button>
+      <button class="icon-btn" id="fs-btn" title="Fullscreen (F11)" aria-label="Toggle fullscreen"><span data-ico="fullscreen"></span></button>
+      <div class="me-chip" id="me-chip"><span class="conn-dot" id="conn-dot"></span><span id="me-name">…</span></div>
+    </div>
+  </header>
+
+  <main class="menu-main">
+    <section class="hero">
+      <div id="animal-preview" class="hero-stage"></div>
+      <div class="hero-plate">
+        <div class="hero-kicker" id="hero-species">FOX</div>
+        <div class="hero-name" id="hero-name">…</div>
+        <div class="hero-tags" id="hero-tags"></div>
+      </div>
+      <div class="hero-hint">drag to rotate</div>
+    </section>
+
+    <section class="panes">
+      <!-- PLAY -->
+      <div class="pane active" data-pane="play">
+        <div class="pane-head">
+          <h2>Arenas</h2>
+          <div class="status" id="conn-status">Connecting…</div>
+        </div>
+        <button id="lab-btn" class="lab-card" type="button" title="Practise strafe jumping on an endless floor with the real movement code: velocity and wish-direction arrows, the maths, hop timing, a coach and a tutorial. Runs on your computer, no server needed">
+          <span class="lab-card-ico" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M6 38 C14 30 18 30 24 34 S36 36 42 22" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><path d="M24 34 L34 16" stroke="#4fd1ff" stroke-width="3.5" stroke-linecap="round"/><path d="M24 34 L40 30" stroke="#ff8a3d" stroke-width="3.5" stroke-linecap="round"/></svg></span>
+          <span class="lab-card-txt"><b>Movement Lab</b><small>practice offline · learn strafe jumping</small></span>
+          <span class="lab-card-go" aria-hidden="true">▶</span>
+        </button>
+        <ul id="room-list" class="room-list"></ul>
+        <div class="join-row card">
+          <label class="lbl">Join with code</label>
+          <div class="join-code">
+            <input id="join-code" maxlength="4" placeholder="ABCD" autocomplete="off" spellcheck="false">
+            <button id="join-btn" class="btn">Join</button>
+            <button id="watch-btn" class="btn ghost" title="Spectate only: fly around or follow players, without taking a slot">Watch</button>
+          </div>
+        </div>
+
+        <div class="card create-card" id="create-card">
+          <label class="lbl">Map <select id="room-map"></select></label>
+          <label class="lbl">Game mode <select id="room-mode"></select></label>
+          <p class="hint mode-hint" id="room-mode-hint"></p>
+          <label class="lbl">Host <select id="room-host"><option value="server">Server (recommended)</option><option value="p2p">My computer (peer-to-peer)</option></select></label>
+          <p class="hint" id="room-host-hint"></p>
+          <div class="map-credit" id="map-credit"></div>
+          <button class="card-toggle" id="create-toggle"><span>Match settings</span><span class="chev">▾</span></button>
+          <div class="create-body">
+            <div class="form-grid">
+              <label class="lbl">Arena name <input id="room-name" maxlength="24" placeholder="My arena"></label>
+              <label class="lbl" id="room-frags-lbl"><span>Frag limit</span> <input id="room-frags" type="number" value="20" min="0" max="100"></label>
+              <label class="lbl hidden" id="room-caps-lbl">Capture limit <input id="room-caps" type="number" value="8" min="0" max="50"></label>
+              <label class="lbl">Time limit (min) <input id="room-time" type="number" value="10" min="0" max="60"></label>
+              <label class="lbl">Max players <input id="room-max" type="number" value="8" min="2" max="16"></label>
+              <label class="lbl">Spawn with <select id="room-loadout"></select></label>
+              <label class="lbl" title="Hits are always Quake 3&#39;s box (30 wide, as tall as the beast) for everyone. This only says where the blood goes: on the body where the shot landed, or on the box&#39;s surface">Blood <select id="room-hitboxes"><option value="precise">On the body</option><option value="classic">On the box</option></select></label>
+            </div>
+            <div class="lbl">Weapons in this arena</div>
+            <div id="room-weapons" class="weapon-picks"></div>
+            <div class="toggles">
+              <label class="switch"><input id="room-powerups" type="checkbox" checked><span class="knob"></span>Powerups</label>
+              <label class="switch"><input id="room-private" type="checkbox"><span class="knob"></span>Private (join by code)</label>
+              <label class="switch"><input id="room-warmup" type="checkbox" checked><span class="knob"></span>Warmup until everyone is ready</label>
+              <label class="switch" title="CPMA's ProMode: air control, double jumps and ramp jumps; green/yellow/red armor classes; CPMA item respawns"><input id="room-promode" type="checkbox"><span class="knob"></span>ProMode (CPM physics &amp; armor)</label>
+              <label class="switch" title="Hitscan hits (Machinegun, Shotgun, Lightning Gun, Railgun) in the top fifth of the Q3 box do 1.5x damage"><input id="room-headshots" type="checkbox"><span class="knob"></span>Headshot bonus (x1.5, hitscan)</label>
+            </div>
+          </div>
+        </div>
+        <button id="create-btn" class="btn cta"><span>Deploy</span><small>create &amp; enter</small></button>
+      </div>
+
+      <!-- BEAST -->
+      <div class="pane" data-pane="beast">
+        <div class="pane-head"><h2>Your beast</h2>
+          <button id="randomize" class="btn ghost small"><span class="btn-ico" data-ico="dice"></span>Randomize</button>
+        </div>
+        <div class="beast-tabs" role="tablist" aria-label="Beast editor">
+          <button type="button" class="btab on" data-btab="build" role="tab">Build</button>
+          <button type="button" class="btab" data-btab="sculpt" role="tab">Sculpt</button>
+          <button type="button" class="btab" data-btab="gear" role="tab">Gear <em id="gear-new" class="new hidden">NEW</em></button>
+        </div>
+        <div class="bpane on" data-bpane="build">
+        <label class="lbl">Callsign <span class="name-row"><input id="name" maxlength="16" autocomplete="off" spellcheck="false"><button id="name-dice" type="button" class="btn ghost small" title="Another name"><span class="btn-ico" data-ico="dice"></span></button></span></label>
+        <div class="lbl">Species</div>
+        <div id="presets" class="preset-grid"></div>
+        <div class="lbl">Build</div>
+        <div id="parts" class="parts"></div>
+        <div class="lbl">Colors</div>
+        <div class="colors">
+          <label class="swatch"><input type="color" id="col-fur"><span>Fur</span></label>
+          <label class="swatch"><input type="color" id="col-belly"><span>Belly</span></label>
+          <label class="swatch"><input type="color" id="col-accent"><span>Accent</span></label>
+        </div>
+        <div class="palettes-lbl">Suggested colours <span>(click one to use it)</span></div>
+        <div id="palettes" class="palettes" aria-label="Suggested colours"></div>
+        <div class="lbl shape-head">Proportions <button id="shape-reset" type="button" class="btn ghost small">Reset</button></div>
+        <div id="shape" class="shape-sliders"></div>
+        </div>
+        <!-- sculpt: the face, eyes and every part, as wonky as you like (beastedit.js) -->
+        <div class="bpane" data-bpane="sculpt">
+          <div class="sculpt-bar">
+            <button id="sculpt-wonky" type="button" class="btn ghost small"><span class="btn-ico" data-ico="dice"></span>Randomize wonky</button>
+            <button id="sculpt-reset" type="button" class="btn ghost small">Reset sculpt</button>
+            <span class="wonk-meter" title="How far from a normal beast this one is">Wonkiness <b id="wonk-val">0</b><i><em id="wonk-bar"></em></i></span>
+          </div>
+          <div class="lbl">Eye looks</div>
+          <div class="eye-looks">
+            <button type="button" class="pick text" data-eyelook="crazy"><span>Crazy</span></button>
+            <button type="button" class="pick text" data-eyelook="scary"><span>Scary</span></button>
+            <button type="button" class="pick text" data-eyelook="googly"><span>Googly</span></button>
+            <button type="button" class="pick text" data-eyelook="calm"><span>Calm</span></button>
+          </div>
+          <div class="lbl">Pupils</div>
+          <div id="pupil-picks" class="pick-grid"></div>
+          <div id="sculpt-colors" class="sculpt-colors"></div>
+          <div id="sculpt-flags" class="toggles sculpt-flags"></div>
+          <div id="nose-row"><div class="lbl">Nose</div><div id="nose-picks" class="pick-grid"></div></div>
+          <div id="sculpt-groups" class="sculpt-groups"></div>
+          <p class="hint">Height-changing parts stay inside the hitbox's limits, and your view in a match never moves: it's all looks.</p>
+        </div>
+        <!-- gear: accessories unlocked with badges (beastedit.js, unlocks.js) -->
+        <div class="bpane" data-bpane="gear">
+          <div class="gear-head"><span class="gear-badges"><b id="badge-count">0</b> badges earned</span><span id="gear-next" class="gear-next"></span></div>
+          <p class="hint">Earn badges (medals) in matches to unlock more gear. Purely cosmetic.</p>
+          <div id="gear-slots"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="menu-foot">
+    <span class="key">WASD</span> move <span class="key">SPACE</span>/<span class="key">M2</span> jump
+    <span class="key">M1</span> fire <span class="key">1–9</span> weapons <span class="key">TAB</span> scores <span class="key">T</span> chat
+    <span class="foot-tip" id="foot-tip"></span>
+  </footer>
+</div>
+
+<!-- ============ SETTINGS ============ -->
+<div id="settings" class="screen modal hidden">
+  <div class="panel settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="panel-head">
+      <h2 id="settings-title">Settings</h2>
+      <label class="set-search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="set-search" type="search" placeholder="Find a setting" autocomplete="off" spellcheck="false" aria-label="Find a setting"></label>
+      <button id="close-settings" class="btn cta small">Done</button>
+    </div>
+    <div class="set-layout">
+      <nav class="set-nav" id="set-nav" role="tablist" aria-orientation="vertical" aria-label="Settings categories">
+        <button type="button" role="tab" id="st-gameplay" data-cat="gameplay" aria-controls="sp-gameplay"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/></svg><span>Gameplay</span></button>
+        <button type="button" role="tab" id="st-controls" data-cat="controls" aria-controls="sp-controls"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="4"/><path d="M8 1.5v4"/></svg><span>Controls</span></button>
+        <button type="button" role="tab" id="st-pro" data-cat="pro" aria-controls="sp-pro"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.6"/><circle cx="11" cy="8" r="1.6"/><circle cx="6.5" cy="12" r="1.6"/></svg><span>Pro</span></button>
+        <button type="button" role="tab" id="st-graphics" data-cat="graphics" aria-controls="sp-graphics"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5.5 14h5M8 11.5V14"/></svg><span>Graphics</span></button>
+        <button type="button" role="tab" id="st-audio" data-cat="audio" aria-controls="sp-audio"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2.5L8 3v10L4.5 10H2z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6 6 0 0 1 0 9"/></svg><span>Audio</span></button>
+        <button type="button" role="tab" id="st-voice" data-cat="voice" aria-controls="sp-voice"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 8a5 5 0 0 0 10 0M8 13v2"/></svg><span>Voice chat</span></button>
+        <button type="button" role="tab" id="st-hud" data-cat="hud" aria-controls="sp-hud"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 3.5v2.5M8 10v2.5M3.5 8H6M10 8h2.5"/></svg><span>HUD &amp; crosshair</span></button>
+        <button type="button" role="tab" id="st-access" data-cat="access" aria-controls="sp-access"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z"/><circle cx="8" cy="8" r="2"/></svg><span>Accessibility</span></button>
+        <button type="button" role="tab" id="st-credits" data-cat="credits" aria-controls="sp-credits"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5l4-1.5 5 2 4-1.5v10l-4 1.5-5-2-4 1.5zM5.5 2v10M10.5 4v10"/></svg><span>Map credits</span></button>
+        <i class="set-nav-ink" aria-hidden="true"></i>
+      </nav>
+      <div class="set-body" id="set-body">
+        <p class="hint set-empty hidden" id="set-empty">No setting matches that.</p>
+
+        <section class="set-sec" id="sp-gameplay" data-cat="gameplay" role="tabpanel" aria-labelledby="st-gameplay">
+          <h3 class="set-h" tabindex="-1">Gameplay</h3>
+          <div class="lbl"><span id="fov-lbl">FOV (4:3 horizontal)</span>
+            <div class="range-num">
+              <div class="range-ticked">
+                <input id="set-fov-range" type="range" min="60" max="130" step="1" aria-labelledby="fov-lbl" data-bubble="raw" data-unit="°">
+                <div class="range-ticks" id="fov-ticks">
+                  <button type="button" tabindex="-1" style="--t:.4286" data-v="90" aria-label="FOV 90">90</button>
+                  <button type="button" tabindex="-1" style="--t:.5714" data-v="100" aria-label="FOV 100">100</button>
+                  <button type="button" tabindex="-1" style="--t:.7143" data-v="110" aria-label="FOV 110">110</button>
+                  <button type="button" tabindex="-1" style="--t:.8571" data-v="120" aria-label="FOV 120">120</button>
+                </div>
+              </div>
+              <input id="set-fov" type="number" min="60" max="130" step="1" aria-label="FOV (exact value)">
+            </div>
+          </div>
+          <p class="hint" id="fov-info"></p>
+          <label class="lbl">com_maxfps (physics)
+            <select id="set-maxfps">
+              <option value="60">60</option><option value="90">90</option>
+              <option value="125">125 · trick jumps</option>
+              <option value="250">250</option><option value="333">333</option>
+            </select>
+          </label>
+          <div class="toggles col">
+            <label class="switch"><input id="set-autohop" type="checkbox"><span class="knob"></span>Auto-hop (not vanilla Q3)</label>
+            <label class="switch"><input id="set-speed" type="checkbox"><span class="knob"></span>Speed meter</label>
+            <label class="switch" title="When you take armor, the Mega or a powerup, a countdown to when it is back (placed with Customize HUD)"><input id="set-itemtimers" type="checkbox"><span class="knob"></span>Item timers</label>
+            <label class="switch"><input id="set-fps" type="checkbox"><span class="knob"></span>FPS &amp; ping</label>
+            <label class="switch" title="Game updates over UDP (a WebRTC data channel) when the server offers it: a lost packet doesn't hold up the ones behind it. Off: everything over the WebSocket (TCP). The FPS line shows which one is in use"><input id="set-udp" type="checkbox"><span class="knob"></span>Fast connection (UDP)</label>
+            <label class="switch"><input id="set-fullscreen" type="checkbox"><span class="knob"></span>Fullscreen (and play matches fullscreen)</label>
+          </div>
+        </section>
+
+        <section class="set-sec" id="sp-controls" data-cat="controls" role="tabpanel" aria-labelledby="st-controls" hidden>
+          <h3 class="set-h" tabindex="-1">Controls</h3>
+          <div class="lbl"><span id="sens-lbl">Sensitivity</span>
+            <div class="range-num">
+              <input id="set-sens-range" type="range" min="0" max="1000" step="1" aria-labelledby="sens-lbl" data-bubble="#set-sens">
+              <input id="set-sens" type="number" step="0.05" min="0.05" max="50" aria-label="Sensitivity (exact value)">
+            </div>
+          </div>
+          <p class="hint" id="sens-info"></p>
+          <div class="toggles col">
+            <label class="switch"><input id="set-invert" type="checkbox"><span class="knob"></span>Invert mouse</label>
+            <label class="switch" title="Mouse movement straight from the device, without Windows' pointer acceleration. Turn off if aiming feels wrong or the mouse won't lock (applies on the next click into the game)"><input id="set-rawmouse" type="checkbox"><span class="knob"></span>Raw mouse input</label>
+          </div>
+          <div class="lbl">Key bindings <span class="hint">click a slot, press a key / button / wheel · Esc cancels · Backspace clears</span></div>
+          <table id="binds"></table>
+          <button id="reset-binds" class="btn ghost small">Reset controls</button>
+        </section>
+
+        <section class="set-sec" id="sp-pro" data-cat="pro" role="tabpanel" aria-labelledby="st-pro" hidden>
+          <h3 class="set-h" tabindex="-1">Pro</h3>
+          <p class="hint">For tuned Quake configs. Off, everything works as set under Controls.</p>
+          <div class="toggles col">
+            <label class="switch" title="Every weapon can have its own mouse sensitivity, like the &quot;weapon 7; sensitivity 2&quot; binds of Q3 pro configs. It changes the moment you switch weapons"><input id="set-wsens" type="checkbox"><span class="knob"></span>Per-weapon sensitivity</label>
+          </div>
+          <div id="wsens-body" class="wsens-body" hidden>
+            <p class="hint" id="wsens-info"></p>
+            <div id="wsens-rows" class="wsens-rows"></div>
+            <button id="wsens-reset" class="btn ghost small" type="button">Reset all to global</button>
+          </div>
+          <div class="toggles col">
+            <label class="switch" title="Like Quake 3's r_fullbright: map surfaces drop their baked lighting and shadows and show at their texture's full colour, and players and items are lit evenly, so nobody hides in a dark corner. Explosions, muzzle flashes and glowing lamps still light up. Applies at once"><input id="set-fullbright" type="checkbox"><span class="knob"></span>Fullbright (r_fullbright)</label>
+            <label class="switch" title="Every enemy is drawn in one colour you choose, whatever beast they picked (CPMA / Quake Live enemy colours). In team modes only the other team; your own beast is unaffected"><input id="set-ecol" type="checkbox"><span class="knob"></span>Force enemy colour</label>
+          </div>
+          <p class="hint">Fullbright: no baked light or shadows on the map, players lit evenly. Easier to spot opponents, flatter to look at.</p>
+          <div class="toggles col">
+            <label class="switch" title="Q3's cg_drawGun 0: no gun and no paws in first person at all (nothing in the way, and nothing to draw). Beams and tracers start just below and right of your eye"><input id="set-showgun" type="checkbox"><span class="knob"></span>Show weapon (cg_drawGun)</label>
+            <label class="lbl" title="Q3's cg_drawGun 2: the gun held smaller, low in the middle of the view">Weapon position
+              <select id="set-gunpos">
+                <option value="right">Right (default)</option>
+                <option value="center">Center, smaller (takes less of the screen)</option>
+              </select>
+            </label>
+          </div>
+          <div class="toggles col">
+            <label class="switch" title="Like Quake 3's cg_simpleItems: every pickup is a flat icon that faces you (weapon silhouettes, bullets in the weapon's colour, crosses, shields, powerup symbols) instead of its spinning model, with no powerup lights or shells. Easy to read at a glance and cheap to draw. Applies from the next map"><input id="set-simpleitems" type="checkbox"><span class="knob"></span>Simple items (cg_simpleItems)</label>
+          </div>
+          <label class="lbl" title="Sparks, smoke, rocket and plasma trails, debris, splashes and ambient effects. Fewer particles: a clearer view through fights (like Quake 3's cg_noProjectileTrail and cg_smoke off). Blood has its own setting. Applies at once">Particles
+            <select id="set-particles">
+              <option value="full">Full</option>
+              <option value="reduced">Reduced (30%)</option>
+              <option value="off">Off (explosions and impacts as flashes only)</option>
+            </select>
+          </label>
+          <div id="ecol-body" class="ecol-body" hidden>
+            <div class="xh-colors" id="ecol-colors" role="group" aria-label="Enemy colour"></div>
+            <div class="toggles col">
+              <label class="switch" title="Enemies glow in their colour, so they stand out even in dark corners (like Quake Live's bright models)"><input id="set-ecol-bright" type="checkbox"><span class="knob"></span>Bright enemies</label>
+              <label class="switch" title="Team modes: your teammates in one colour of their own too"><input id="set-ecol-team" type="checkbox"><span class="knob"></span>Force teammate colour</label>
+            </div>
+            <div class="xh-colors" id="ecol-team-colors" role="group" aria-label="Teammate colour" hidden></div>
+            <p class="hint">Applies at once, and to players as they join or switch teams. Not while spectating.</p>
+          </div>
+        </section>
+
+        <section class="set-sec" id="sp-graphics" data-cat="graphics" role="tabpanel" aria-labelledby="st-graphics" hidden>
+          <h3 class="set-h" tabindex="-1">Graphics</h3>
+          <div class="lbl"><button id="gfx-test" class="btn small" type="button">Test graphics</button> <span class="hint">about 20 s: finds the best look this machine holds at 120 fps (or 60)</span></div>
+          <label class="lbl">Render cap
+            <select id="set-rendercap">
+              <option value="0">Match display</option>
+              <option value="240">240</option><option value="144">144</option>
+              <option value="125">125 · same as physics</option><option value="120">120</option><option value="60">60 · cooler, longer battery</option>
+            </select>
+          </label>
+          <label class="lbl" title="When you alt-tab or another window is in front, the game draws this many frames per second so it doesn't take the whole machine. The match itself keeps running normally.">Unfocused window
+            <select id="set-bgfps">
+              <option value="10">10 fps (saves power)</option><option value="5">5 fps</option><option value="30">30 fps</option><option value="0">No limit</option>
+            </select>
+          </label>
+          <label class="lbl" title="The 3D view is drawn at this height and scaled to your screen; the HUD stays sharp. Lower = more fps.">Render resolution
+            <select id="set-res">
+              <option value="auto">Auto (1080p, lowers itself to keep 60+ fps)</option>
+              <option value="auto125">Auto · hold 125 fps (120 Hz+ screens; lowers resolution as needed, down to 360p)</option>
+              <option value="native">Native (full screen resolution, heaviest)</option>
+              <option value="1440">1440p</option>
+              <option value="1080">1080p</option>
+              <option value="900">900p</option>
+              <option value="720">720p (faster)</option>
+              <option value="540">540p (fastest)</option>
+            </select>
+          </label>
+          <label class="lbl">Graphics
+            <select id="set-quality">
+              <option value="high">High</option>
+              <option value="fast">Fast (no fur, bloom or portal views; fewer lights and particles)</option>
+            </select>
+          </label>
+          <label class="lbl">r_picmip <span class="hint" id="picmip-v"></span>
+            <input id="set-picmip" type="range" min="0" max="10" step="1">
+          </label>
+          <label class="lbl">Dynamic lights
+            <select id="set-lights">
+              <option value="high">High (6 + missiles + muzzle flashes)</option>
+              <option value="low">Low (2 + 1 + 1)</option>
+            </select>
+          </label>
+          <label class="lbl">Fur &amp; feathers
+            <select id="set-fur">
+              <option value="high">High (clumped fur, tufts, feathers, fins)</option>
+              <option value="low">Low (fewer fur shells, feathers and fins only)</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          <label class="lbl">Shadows
+            <select id="set-shadows">
+              <option value="blob">Blobs (a soft disc under beasts and pickups, like Q3)</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          <p class="hint">Graphics and light changes apply from the next match.</p>
+          <div class="toggles col">
+            <label class="switch"><input id="set-bloom" type="checkbox"><span class="knob"></span>Glow &amp; light rays</label>
+            <label class="switch" title="The dynamic lights from muzzle flashes, flying rockets, plasma and BFG balls, and explosions. The flashes and trails themselves stay"><input id="set-weaponlights" type="checkbox"><span class="knob"></span>Weapon lights</label>
+            <label class="switch" title="Beasts' eyes follow whoever is near and dart about; off, they look straight ahead"><input id="set-eyes" type="checkbox"><span class="knob"></span>Animated eyes</label>
+            <label class="switch" title="Mouths move with voice chat and the beasts' voice lines; off, they stay shut"><input id="set-mouths" type="checkbox"><span class="knob"></span>Talking mouths</label>
+            <label class="switch"><input id="set-relief" type="checkbox"><span class="knob"></span>Surface relief (deep bricks &amp; stone)</label>
+            <label class="switch"><input id="set-envfx" type="checkbox"><span class="knob"></span>Environmental effects (steam, mist, smoke)</label>
+            <label class="switch"><input id="set-smoothlight" type="checkbox"><span class="knob"></span>Smooth lighting (no visible triangles; next map)</label>
+            <label class="switch" title="Debug: draw what shots hit on other players: their Q3 box (its top follows the beast, lower crouched; red line: the headshot zone) and the flat boxes of corpses, plus in cyan the body that only places the blood"><input id="set-hitboxes" type="checkbox"><span class="knob"></span>Show hitboxes</label>
+          </div>
+        </section>
+
+        <section class="set-sec" id="sp-audio" data-cat="audio" role="tabpanel" aria-labelledby="st-audio" hidden>
+          <h3 class="set-h" tabindex="-1">Audio</h3>
+          <label class="lbl">Volume <input id="set-vol" type="range" min="0" max="1" step="0.05"></label>
+          <div class="mix-grid">
+            <label class="lbl">Weapons <input id="set-vol-weapons" type="range" min="0" max="1.5" step="0.05"></label>
+            <label class="lbl">Jumps, landings &amp; footsteps <input id="set-vol-jump" type="range" min="0" max="1.5" step="0.05"></label>
+            <label class="lbl">Animal voices <input id="set-vol-voice" type="range" min="0" max="1.5" step="0.05"></label>
+            <label class="lbl">Your own sounds <input id="set-vol-self" type="range" min="0" max="1.5" step="0.05"></label>
+            <label class="lbl">Music <input id="set-vol-music" type="range" min="0" max="1.5" step="0.05"></label>
+            <label class="lbl">Environment <input id="set-vol-ambient" type="range" min="0" max="1.5" step="0.05"></label>
+          </div>
+          <div class="toggles col">
+            <label class="switch"><input id="set-menu-music" type="checkbox"><span class="knob"></span>Menu music</label>
+            <label class="switch"><input id="set-menu-sfx" type="checkbox"><span class="knob"></span>Menu sound effects</label>
+            <label class="switch" title="Echo that fits the space you're in (small rooms, corridors, halls, outdoors), and sounds behind walls come through muffled. Off: one arena echo everywhere"><input id="set-envaudio" type="checkbox"><span class="knob"></span>Environmental audio (echo, muffled through walls)</label>
+          </div>
+        </section>
+
+        <section class="set-sec" id="sp-voice" data-cat="voice" role="tabpanel" aria-labelledby="st-voice" hidden>
+          <h3 class="set-h" tabindex="-1">Voice chat</h3>
+          <div class="voice-setup">
+            <p class="hint">Talk to players near your beast (online matches). Push to talk is bound under Controls.</p>
+            <div class="toggles col">
+              <label class="switch voice-master" title="Off: no microphone, and you hear nobody"><input id="set-voice" type="checkbox"><span class="knob"></span>Voice chat (off: no mic, you hear nobody)</label>
+            </div>
+            <div id="voice-body" class="voice-body">
+              <div class="toggles">
+                <label class="switch"><input id="set-voice-hear" type="checkbox"><span class="knob"></span>Hear others</label>
+                <label class="switch"><input id="set-voice-speak" type="checkbox"><span class="knob"></span>Let others hear me</label>
+              </div>
+              <label class="lbl">Microphone <select id="set-mic"><option value="">Default microphone</option></select></label>
+              <div class="mic-test">
+                <button id="mic-test" class="btn small" type="button">Test mic</button>
+                <div class="mic-meter" id="mic-meter" aria-label="Microphone level"><i id="mic-level"></i><b id="mic-thresh" class="hidden"></b></div>
+              </div>
+              <p class="hint voice-status" id="voice-status" role="status"></p>
+              <label class="lbl">Mic volume <input id="set-mic-gain" type="range" min="0" max="3" step="0.05"></label>
+              <label class="lbl">Transmit
+                <select id="set-voice-mode"><option value="ptt">Push to talk (hold V)</option><option value="vad">Voice activation</option></select>
+              </label>
+              <label class="lbl hidden" id="vad-row">Activation threshold (the mark on the meter) <input id="set-vad" type="range" min="0.005" max="0.3" step="0.005"></label>
+              <label class="lbl">Voice chat volume <input id="set-vol-voicechat" type="range" min="0" max="2" step="0.05"></label>
+              <div class="toggles col">
+                <label class="switch"><input id="set-ns" type="checkbox"><span class="knob"></span>Noise suppression</label>
+                <label class="switch"><input id="set-ec" type="checkbox"><span class="knob"></span>Echo cancellation</label>
+                <label class="switch"><input id="set-voice-team" type="checkbox"><span class="knob"></span>Hear only teammates (team modes)</label>
+                <label class="switch" title="Voice normally goes straight between players (WebRTC), which shows them your IP address. On: it goes through the game server instead."><input id="set-voice-relay" type="checkbox"><span class="knob"></span>Hide my IP (voice through the server)</label>
+                <label class="switch" title="Only with headphones: through speakers the mic picks itself up and howls"><input id="set-loopback" type="checkbox"><span class="knob"></span>Hear yourself while testing (headphones only: feedback)</label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="set-sec" id="sp-hud" data-cat="hud" role="tabpanel" aria-labelledby="st-hud" hidden>
+          <h3 class="set-h" tabindex="-1">HUD &amp; crosshair</h3>
+          <div class="lbl"><button id="hud-edit" class="btn small" type="button">Customize HUD</button> <span class="hint">move, resize, hide and turn every part of the HUD</span></div>
+          <div class="lbl">Crosshair</div>
+          <div id="set-crosshair" aria-label="Crosshair"></div>
+          <div class="lbl">On a hit</div>
+          <div class="toggles col">
+            <label class="switch" title="The tone when the server confirms you hurt someone: higher for small hits, lower for big ones (Q3's hit beep)"><input id="set-hitbeep" type="checkbox"><span class="knob"></span>Hit beep</label>
+            <label class="switch" title="The crosshair flashes red and grows a little on every confirmed hit, then eases back"><input id="set-hitflash" type="checkbox"><span class="knob"></span>Crosshair flashes red</label>
+            <label class="switch" title="A red X over the crosshair on every confirmed hit (bigger for big hits and frags)"><input id="set-hitmarker" type="checkbox"><span class="knob"></span>Hit marker (X)</label>
+          </div>
+          <label class="lbl" title="How weapons show on the HUD, in the kill feed and in menus: their letters as Quake players write them (RL, LG, RG...) or their silhouettes. From the next match">Weapon icons
+            <select id="set-wicons">
+              <option value="letters">Letters (RL, LG, RG...)</option>
+              <option value="pictures">Pictures</option>
+            </select>
+          </label>
+          <label class="lbl" title="The numbers that float off whoever you hit (quick hits add up into one). Applies at once">Damage numbers
+            <select id="set-dmgnum">
+              <option value="0">Off</option>
+              <option value="0.7">Small</option>
+              <option value="1">Normal</option>
+              <option value="1.35">Large</option>
+              <option value="1.8">Huge</option>
+            </select>
+          </label>
+        </section>
+
+        <section class="set-sec" id="sp-access" data-cat="access" role="tabpanel" aria-labelledby="st-access" hidden>
+          <h3 class="set-h" tabindex="-1">Accessibility</h3>
+          <div class="toggles col">
+            <label class="switch" title="For photosensitive players: no strobing or flickering lights, softer explosion and muzzle flashes, no blinking HUD"><input id="set-reduceflash" type="checkbox"><span class="knob"></span>Reduce flashing (photosensitivity; also calms the menus' motion)</label>
+          </div>
+          <label class="lbl">Blood
+            <select id="set-blood">
+              <option value="full">Full (sprays, bleeding, floor drops)</option>
+              <option value="reduced">Reduced (fewer particles, no floor drops)</option>
+              <option value="off">Off (no blood; gibs become a puff)</option>
+            </select>
+          </label>
+          <p class="hint">Also here: Auto-hop and the FOV under Gameplay; turning the glow, weapon lights and environmental effects off under Graphics.</p>
+        </section>
+
+        <section class="set-sec" id="sp-credits" data-cat="credits" role="tabpanel" aria-labelledby="st-credits" hidden>
+          <h3 class="set-h" tabindex="-1">Map credits</h3>
+          <p class="hint">The Quake III arenas are community maps, converted and restyled for Beastwars. All rights remain with their authors; their original readmes are linked.</p>
+          <div id="map-credits" class="map-credits"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MOUSE (Logitech over WebHID; mouse/panel.js, loaded on open) ============ -->
+<div id="mouse" class="screen modal hidden">
+  <div class="panel settings-panel mouse-panel" role="dialog" aria-modal="true" aria-labelledby="mouse-title">
+    <div class="panel-head">
+      <h2 id="mouse-title">Mouse</h2>
+      <span class="status ms-head-status" id="ms-head-status" aria-live="polite"></span>
+      <button id="close-mouse" class="btn cta small">Done</button>
+    </div>
+    <div class="set-layout">
+      <nav class="set-nav" id="ms-nav" role="tablist" aria-orientation="vertical" aria-label="Mouse categories">
+        <button type="button" role="tab" id="mt-device" data-cat="device" aria-controls="mp-device"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="4"/><path d="M8 1.5v4"/></svg><span>Device</span></button>
+        <button type="button" role="tab" id="mt-perf" data-cat="perf" aria-controls="mp-perf"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12a6 6 0 0 1 12 0"/><path d="M8 12l3-4"/></svg><span>DPI &amp; polling</span></button>
+        <button type="button" role="tab" id="mt-aim" data-cat="aim" aria-controls="mp-aim"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/></svg><span>Aim &amp; cm/360</span></button>
+        <button type="button" role="tab" id="mt-profiles" data-cat="profiles" aria-controls="mp-profiles"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="3" rx="1"/><rect x="2" y="6.5" width="12" height="3" rx="1"/><rect x="2" y="10.5" width="12" height="3" rx="1"/></svg><span>Onboard profiles</span></button>
+        <button type="button" role="tab" id="mt-light" data-cat="light" aria-controls="mp-light"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a4.5 4.5 0 0 0-2.5 8.2V12h5V9.7A4.5 4.5 0 0 0 8 1.5zM6 14.5h4"/></svg><span>Lighting</span></button>
+        <i class="set-nav-ink" aria-hidden="true"></i>
+      </nav>
+      <div class="set-body" id="ms-body">
+        <section class="set-sec" id="mp-device" data-cat="device" role="tabpanel" aria-labelledby="mt-device">
+          <h3 class="set-h" tabindex="-1">Device</h3>
+        </section>
+        <section class="set-sec" id="mp-perf" data-cat="perf" role="tabpanel" aria-labelledby="mt-perf" hidden>
+          <h3 class="set-h" tabindex="-1">DPI &amp; polling</h3>
+        </section>
+        <section class="set-sec" id="mp-aim" data-cat="aim" role="tabpanel" aria-labelledby="mt-aim" hidden>
+          <h3 class="set-h" tabindex="-1">Aim &amp; cm/360</h3>
+        </section>
+        <section class="set-sec" id="mp-profiles" data-cat="profiles" role="tabpanel" aria-labelledby="mt-profiles" hidden>
+          <h3 class="set-h" tabindex="-1">Onboard profiles</h3>
+        </section>
+        <section class="set-sec" id="mp-light" data-cat="light" role="tabpanel" aria-labelledby="mt-light" hidden>
+          <h3 class="set-h" tabindex="-1">Lighting</h3>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ HUD ============ -->
+<div id="hud" class="hidden">
+  <div id="lowhp"></div>
+  <div id="damage-flash"></div>
+  <div id="hit-dirs"></div>
+  <div id="underwater"></div>
+  <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+  <div id="hitmarker"></div>
+  <div id="top-left"><div id="killfeed"></div></div>
+  <div id="top-right"><div id="fps"></div><div id="room-info"></div></div>
+  <div id="top-center"><div id="timer"></div><div id="score-line"></div><div id="warmup"></div></div>
+  <div id="center-msg"></div>
+  <div id="watch-bar" class="hidden"></div>
+  <div id="pickup-feed"></div>
+  <div id="speed"></div>
+  <div id="chat">
+    <div id="chat-log"></div>
+    <input id="chat-input" maxlength="120" class="hidden" autocomplete="off">
+  </div>
+
+  <div id="vitals">
+    <div class="vital" id="v-health">
+      <span class="v-ico" data-ico="health"></span>
+      <span class="v-num digits" id="hp-num"></span>
+      <div class="v-bar"><i class="v-fill"></i><i class="v-over"></i><i class="v-mark"></i></div>
+    </div>
+    <div class="vital" id="v-armor">
+      <span class="v-ico" data-ico="armor"></span>
+      <span class="v-num digits" id="ar-num"></span>
+      <div class="v-bar"><i class="v-fill"></i><i class="v-over"></i><i class="v-mark"></i></div>
+    </div>
+  </div>
+
+  <div id="weapons-bar"></div>
+
+  <div id="weapon-panel">
+    <div class="wp-ico" id="wp-ico"></div>
+    <div class="wp-info">
+      <div class="wp-name" id="wp-name"></div>
+      <div class="wp-ammo"><span class="digits" id="wp-ammo"></span></div>
+      <div class="wp-bar"><i id="wp-fill"></i></div>
+    </div>
+  </div>
+
+  <div id="scoreboard" class="hidden"></div>
+  <div id="click-to-play" class="hidden"><span>Click to play</span></div>
+</div>
+
+<!-- the match loader and the arena's name: above everything, not inside the
+     HUD (hidden in the menu) -->
+<div id="match-loader" class="hidden" role="status" aria-live="polite">
+  <div class="ml-kicker" id="ml-kicker">Deploying</div>
+  <div class="ml-title" id="ml-title">Loading</div>
+  <div class="ml-bar"><i id="ml-fill"></i></div>
+  <div class="ml-status" id="ml-status">Connecting…</div>
+</div>
+<!-- the arena's name over the first sight of it (main.js showMapCard) -->
+<div id="map-card" class="hidden" aria-live="polite">
+  <div class="mc-kicker" id="mc-kicker"></div>
+  <div class="mc-title" id="mc-title"></div>
+</div>
+
+<!-- ============ PAUSE ============ -->
+<div id="pause" class="screen modal hidden">
+  <div class="panel pause-panel">
+    <div class="panel-head"><h2>Paused</h2><div id="pause-room"></div></div>
+    <div class="map-credit" id="pause-credit"></div>
+    <div id="pause-ready" class="pause-ready hidden">
+      <button id="ready-btn" class="btn cta">Ready up</button>
+      <span id="ready-status"></span>
+    </div>
+    <div id="pause-watch" class="pause-ready hidden">
+      <button id="watch-play-btn" class="btn cta">Join game</button>
+      <span id="watch-status">You are watching: join in if there's a free slot</span>
+    </div>
+    <div id="pause-teams" class="pause-teams hidden">
+      <div class="lbl">Your team</div>
+      <button id="pause-red" class="btn team-red">Join Red</button>
+      <button id="pause-blue" class="btn team-blue">Join Blue</button>
+    </div>
+    <div id="host-controls" class="hidden">
+      <div class="bot-row">
+        <div class="lbl">Bots</div>
+        <div class="bot-stepper">
+          <button id="host-bots-minus" class="btn ghost small" aria-label="Remove a bot">−</button>
+          <b id="host-bots-v">0</b>
+          <button id="host-bots-plus" class="btn ghost small" aria-label="Add a bot">+</button>
+        </div>
+        <label class="lbl">Skill <select id="host-skill"></select></label>
+      </div>
+      <div class="lbl">Match</div>
+      <div class="form-grid">
+        <label class="lbl">Map <select id="host-map"></select></label>
+        <label class="lbl">Game mode <select id="host-mode"></select></label>
+        <label class="lbl">Frag limit <input id="host-frags" type="number" min="0" max="100"></label>
+        <label class="lbl">Capture limit <input id="host-caps" type="number" min="0" max="50"></label>
+        <label class="lbl">Time limit <input id="host-time" type="number" min="0" max="60"></label>
+        <label class="lbl">Spawn with <select id="host-loadout"></select></label>
+        <label class="lbl" title="Hits are always Quake 3&#39;s box (30 wide, as tall as the beast) for everyone. This only says where the blood goes: on the body where the shot landed, or on the box&#39;s surface">Blood <select id="host-hitboxes"><option value="precise">On the body</option><option value="classic">On the box</option></select></label>
+      </div>
+      <div id="host-weapons" class="weapon-picks"></div>
+      <div class="toggles"><label class="switch"><input id="host-powerups" type="checkbox"><span class="knob"></span>Powerups</label>
+        <label class="switch"><input id="host-private" type="checkbox"><span class="knob"></span>Private (join by code only)</label>
+        <label class="switch" title="CPMA's ProMode: air control, double jumps and ramp jumps; green/yellow/red armor classes; CPMA item respawns"><input id="host-promode" type="checkbox"><span class="knob"></span>ProMode (CPM physics &amp; armor)</label>
+        <label class="switch" title="Hitscan hits (Machinegun, Shotgun, Lightning Gun, Railgun) in the top fifth of the Q3 box do 1.5x damage"><input id="host-headshots" type="checkbox"><span class="knob"></span>Headshot bonus (x1.5, hitscan)</label></div>
+      <button id="host-apply" class="btn">Apply &amp; restart match</button>
+    </div>
+    <div id="pause-voice" class="pause-voice hidden"></div>
+    <div class="btn-row">
+      <button id="pause-fs" class="btn ghost"><span class="btn-ico" data-ico="fullscreen"></span>Fullscreen</button>
+      <button id="pause-settings" class="btn ghost">Settings</button>
+      <button id="leave-btn" class="btn ghost danger">Leave arena</button>
+      <button id="resume-btn" class="btn cta">Resume</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="hidden"></div>
+
+<script type="module" src="main.js" onerror="window.__boot?.fail()"></script>
+</body>
+</html>

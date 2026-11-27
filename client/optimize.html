@@ -1,0 +1,1283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Beastwars: the optimization day</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+<style>
+  @font-face { font-family: 'Russo One'; src: url('/vendor/fonts/russo-one/files/russo-one-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Chakra Petch'; font-weight: 600; src: url('/vendor/fonts/chakra-petch/files/chakra-petch-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Chakra Petch'; font-weight: 700; src: url('/vendor/fonts/chakra-petch/files/chakra-petch-latin-700-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Teko'; font-weight: 600; src: url('/vendor/fonts/teko/files/teko-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Teko'; font-weight: 700; src: url('/vendor/fonts/teko/files/teko-latin-700-normal.woff2') format('woff2'); }
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  canvas { position: absolute; left: 0; top: 0; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<script type="module">
+// "The optimization day": a narrated explainer of the render work of
+// 2026-10-02 (the morning's and the afternoon's), rendered by the game's own engine one frame at a time
+// (tools/trailer/capture.js --page optimize.html drives it, like
+// strafe.html). The draw counts on screen are counted from the real models
+// (every visible mesh is a draw); the frame rates are tools/demo.js
+// timedemos (BENCH below).
+//
+// The timeline (narration starts) and word timings are injected as
+// window.TRAILER_TIMELINE and window.TRAILER_WORDS (X:/KODE/beastwars-optimize).
+import * as THREE from 'three';
+import { loadClientMap } from './mapload.js';
+import { WorldView } from './render/world.js';
+import { updateMaterials } from './render/materials.js';
+import { makeComposer, padLights } from './warmup.js';
+import { MenuBots } from './menubots.js';
+import { DroneCam } from './menucam.js';
+import { AnimalModel, furFromSettings, makeWeapon } from './render/models.js';
+import { loadBeastMeshes } from './render/beastmesh.js';
+await loadBeastMeshes(); // (the sculpted parts: before any beast is built)
+import { Effects } from './render/effects.js';
+import { BlobShadows } from './render/blobshadows.js';
+import { settings } from './settings.js';
+import { PERF } from './perf.js';
+import { CollisionWorld, boxBrush } from '/shared/collision.js';
+import { PRESETS } from '/shared/appearance.js';
+
+// Timedemo on Aerowalk (cpm22), RTX 5090, 1920x1080 (commit a92db24): this
+// morning's client, the midday one and this evening's (fps, median frame ms)
+const BENCH = {
+  steps: [
+    { label: 'MORNING', fps: 140, ms: 6.4 },
+    { label: 'MIDDAY', fps: 388, ms: 2.45 },
+    { label: 'NOW', fps: 700, ms: 1.15 },
+  ],
+};
+
+const q = new URLSearchParams(location.search);
+const W = Number(q.get('w') || 1920), H = Number(q.get('h') || 1080), FPS = Number(q.get('fps') || 30);
+const S = W / 1920;
+const TL = window.TRAILER_TIMELINE, WORDS = window.TRAILER_WORDS || {};
+
+// ---------------------------------------------------------------- randomness (deterministic)
+function mulberry(seed) {
+  let st = seed >>> 0 || 1;
+  return () => {
+    st = (st + 0x6d2b79f5) >>> 0;
+    let t = st;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+let rng = mulberry(4242);
+Math.random = () => rng();
+
+// ---------------------------------------------------------------- renderer
+const canvas = document.getElementById('c'), ov = document.getElementById('ov');
+for (const c of [canvas, ov]) { c.width = W; c.height = H; c.style.width = W + 'px'; c.style.height = H + 'px'; }
+const ctx = ov.getContext('2d');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+PERF.fast = false; PERF.lights = 'high'; PERF.load = 0;
+furFromSettings({ ...settings, fur: true, quality: 'high' }, false);
+
+// ---------------------------------------------------------------- time, words
+let T = 0;
+const events = [];
+const cue = (name, gain = 1, t = T) => events.push({ t: +t.toFixed(3), name, gain, ts: 1 });
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.pow(1 - t, 3));
+const lerp = (a, b, t) => a + (b - a) * t;
+const VO = TL.vo; // id -> start
+const IDS = Object.keys(VO).sort();
+function word(line, w, n = 0) {
+  const list = (WORDS[line]?.words || []).filter((x) => x.w.toLowerCase().replace(/[^a-z0-9]/g, '').startsWith(w));
+  return list[n] ? VO[line] + list[n].s : null;
+}
+// the time a word is spoken, or a fallback (seconds into the line)
+const at = (line, w, fallback, n = 0) => word(line, w, n) ?? VO[line] + fallback;
+
+// ---------------------------------------------------------------- the lab
+const lab = { scene: new THREE.Scene() };
+lab.scene.background = new THREE.Color(0x0b0f16);
+lab.scene.fog = new THREE.Fog(0x0b0f16, 2600, 9000);
+lab.cam = new THREE.PerspectiveCamera(50, W / H, 4, 30000);
+lab.cam.up.set(0, 0, 1);
+lab.scene.add(new THREE.HemisphereLight(0xb8c8ff, 0x2a2018, 1.25));
+const sun = new THREE.DirectionalLight(0xffe2c0, 2.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -500, right: 500, top: 500, bottom: -500, near: 10, far: 4000 });
+lab.scene.add(sun, sun.target);
+{
+  const c = document.createElement('canvas'); c.width = c.height = 1024;
+  const g = c.getContext('2d');
+  g.fillStyle = '#1b2230'; g.fillRect(0, 0, 1024, 1024);
+  g.strokeStyle = 'rgba(140,170,220,.16)'; g.lineWidth = 2;
+  for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * 128, 0); g.lineTo(i * 128, 1024); g.stroke(); g.beginPath(); g.moveTo(0, i * 128); g.lineTo(1024, i * 128); g.stroke(); }
+  g.strokeStyle = 'rgba(255,170,90,.38)'; g.lineWidth = 5;
+  g.strokeRect(0, 0, 1024, 1024);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(160, 160);
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(81920, 81920), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0 }));
+  floor.receiveShadow = true;
+  lab.scene.add(floor);
+}
+lab.world = new CollisionWorld([boxBrush([-40000, -40000, -64], [40000, 40000, 0])]);
+lab.effects = new Effects(lab.scene, lab.cam);
+lab.effects.world = lab.world;
+lab.blobs = new BlobShadows(lab.scene, lab.world);
+padLights(lab.scene);
+lab.composer = makeComposer(renderer, lab.scene, lab.cam);
+lab.composer.setSize(W, H);
+lab.composer.bloom.strength = 0.22;
+
+// everything the lab shows, hidden unless a section shows it
+const props = [];
+const prop = (o) => { o.visible = false; lab.scene.add(o); props.push(o); return o; };
+const hideAll = () => { for (const o of props) o.visible = false; };
+
+function beast(preset, gun = 'rl') {
+  const m = new AnimalModel(PRESETS[preset] || Object.values(PRESETS)[0]);
+  m.setWeapon(gun);
+  m.setFurShells(5);
+  m.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  prop(m.root);
+  labBeasts.push(m);
+  return m;
+}
+const labBeasts = [];
+// blob shadows under the lab's beasts in view, as the game draws them
+// (game.js: under every beast, 40 across)
+function labBlobs() {
+  for (const m of labBeasts) {
+    let shown = true;
+    for (let o = m.root; o; o = o.parent) shown &&= o.visible;
+    if (!shown || !m.root.parent) continue;
+    const p = m.root.position;
+    lab.blobs.add([p.x, p.y, p.z + 1], 40, 0.85);
+  }
+}
+const KEYS = Object.keys(PRESETS);
+const B1 = beast('fox'), B2 = beast(KEYS[3] || 'wolf', 'rg'), B3 = beast(KEYS[6] || 'bear', 'sg');
+const BL = beast('fox'); // the far-away version of B1, side by side
+const BD = [beast(KEYS[1], 'pg'), beast(KEYS[4], 'lg'), beast(KEYS[8] || KEYS[2], 'gl')]; // the deaths
+const BG = beast(KEYS[5] || 'fox', 'sg'); // the one that goes to pieces
+
+// guns on the floor: as they were built before bakeRigid, and now
+const GUN_IDS = ['rl', 'rg', 'pg', 'bfg', 'lg'];
+const gunRow = (bake) => GUN_IDS.map((id) => {
+  const g = makeWeapon(id, bake);
+  g.scale.setScalar(3.3);
+  return prop(g);
+});
+const gunsBefore = gunRow(false), gunsAfter = gunRow(true);
+
+// pickups for the shadows chapter (baked, as world.js does)
+const pickups = ['rl', 'rg', 'sg', 'gl'].map((id) => {
+  const g = makeWeapon(id);
+  g.scale.setScalar(2);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+  return prop(g);
+});
+
+// ---------------------------------------------------------------- counting and false colour
+// every visible mesh is a draw call (a material array: one per group)
+function draws(root) {
+  let n = 0;
+  root.traverseVisible((o) => { if (o.isMesh || o.isLine || o.isPoints) n += Array.isArray(o.material) ? o.material.length : 1; });
+  return n;
+}
+function nodes(root) { let n = 0; root.traverse(() => n++); return n; }
+// each mesh in its own colour: what the draw calls are
+let hue = 0;
+function falseColour(root, on) {
+  root.traverse((o) => {
+    if (!o.isMesh || Array.isArray(o.material)) return;
+    if (on) {
+      if (!o.userData.fcMat) {
+        o.userData.realMat = o.material;
+        hue = (hue + 0.618034) % 1;
+        o.userData.fcMat = new THREE.MeshLambertMaterial({ color: new THREE.Color().setHSL(hue, 0.78, 0.55), side: o.material.side, transparent: o.material.transparent, opacity: o.material.transparent ? 0.5 : 1 });
+      }
+      o.material = o.userData.fcMat;
+    } else if (o.userData.realMat) o.material = o.userData.realMat;
+  });
+}
+function beastFalse(m, on) {
+  m.setFurShells(on ? 0 : 5);
+  falseColour(m.root, on);
+}
+
+// ---------------------------------------------------------------- posing
+const D2R = Math.PI / 180;
+function pose(m, s, dt) {
+  m.root.visible = true;
+  m.root.position.set(s.o[0], s.o[1], s.o[2]);
+  const yaw = s.yaw * D2R;
+  m.root.rotation.set(0, 0, yaw);
+  const v = s.v || [0, 0, 0];
+  m.update({ dt, speed: Math.hypot(v[0], v[1]), forwardSpeed: v[0] * Math.cos(yaw) + v[1] * Math.sin(yaw), sideSpeed: v[0] * Math.sin(yaw) - v[1] * Math.cos(yaw), vz: v[2] || 0, onGround: true, ducked: false, pitch: 0, dead: !!s.dead, deadTime: s.deadTime || 0, firing: false, ground: () => 0 });
+}
+const stand = (m, o, yaw, dt) => pose(m, { o: [o[0], o[1], 24.125], yaw }, dt);
+// a beast running round a circle
+function circleRun(m, c, r, speed, phase, dt) {
+  const w = speed / r, a = phase + T * w;
+  const o = [c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r, 24.125];
+  const yaw = a / D2R + 90;
+  pose(m, { o, yaw, v: [-Math.sin(a) * speed, Math.cos(a) * speed, 0] }, dt);
+  return o;
+}
+
+function aim(pos, look) { lab.cam.position.set(...pos); lab.cam.lookAt(...look); }
+function orbit(center, dist, height, deg, lookUp = 0) {
+  aim([center[0] + Math.cos(deg * D2R) * dist, center[1] + Math.sin(deg * D2R) * dist, center[2] + height], [center[0], center[1], center[2] + lookUp]);
+}
+function renderLab(dt, center, { blobs = false } = {}) {
+  sun.position.set(center[0] + 500, center[1] - 350, center[2] + 1200);
+  sun.target.position.set(center[0], center[1], center[2]);
+  lab.cam.updateProjectionMatrix();
+  lab.effects.update(dt);
+  if (!blobs) { lab.blobs.begin(); labBlobs(); lab.blobs.end(); }
+  updateMaterials(T);
+  lab.composer.render();
+}
+const _v = new THREE.Vector3();
+function project(cam, p) {
+  _v.set(p[0], p[1], p[2]).project(cam);
+  return { x: (_v.x * 0.5 + 0.5) * 1920, y: (-_v.y * 0.5 + 0.5) * 1080, behind: _v.z > 1 };
+}
+
+// ---------------------------------------------------------------- arena stage
+const maps = new Map();
+async function arena(mapId, seedN = 3) {
+  if (arena.st?.id === mapId) return arena.st;
+  if (!maps.has(mapId)) maps.set(mapId, await loadClientMap(mapId));
+  const map = maps.get(mapId);
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(64, W / H, 4, 30000);
+  cam.up.set(0, 0, 1);
+  const view = new WorldView(scene, map);
+  view.renderer = renderer;
+  view.setItems(null);
+  rng = mulberry(seedN * 7919);
+  const bots = new MenuBots(scene, cam, map, 7, null, () => false);
+  const blobs = new BlobShadows(scene, bots.world);
+  const drone = new DroneCam(bots.world, cam, bots.hotspot);
+  padLights(scene);
+  const composer = makeComposer(renderer, scene, cam);
+  composer.setSize(W, H);
+  composer.bloom.strength = 0.24;
+  for (let i = 0; i < 240; i++) { bots.update(1 / 60); drone.update(1 / 60, bots.action()); }
+  arena.st = { id: mapId, map, scene, cam, view, bots, drone, composer, blobs, time: 0 };
+  return arena.st;
+}
+// the game's blob shadows: under every beast alive and every pickup there
+function arenaBlobs(st) {
+  const b = st.blobs;
+  b.begin();
+  for (const bot of st.bots.bots) {
+    if (bot.dead || !bot.model?.root.visible) continue;
+    const o = bot.ps.origin;
+    b.add([o[0], o[1], o[2] - 23], 40, 0.85);
+  }
+  for (const v of st.view.itemViews || []) {
+    if (!v.holder.visible || !v.group.visible) continue;
+    if (v.blobFloor === undefined) v.blobFloor = b.floorAt(v.origin);
+    if (v.blobFloor) b.add([v.origin[0], v.origin[1], v.group.position.z - 12], 26, 0.6, v.blobFloor);
+  }
+  b.end();
+}
+function renderArena(st, dt, slow = 1) {
+  arenaReset(st);
+  st.time += dt * slow;
+  st.bots.update(dt * slow);
+  st.drone.update(Math.max(dt * slow, 1 / 240), st.bots.action());
+  st.cam.updateProjectionMatrix();
+  st.view.update(dt, st.cam.position);
+  arenaBlobs(st);
+  updateMaterials(st.time);
+  st.composer.render();
+}
+
+// ---------------------------------------------------------------- overlay kit (1920 x 1080 units)
+const C = { hot: '#ff8a3d', cool: '#4fd1ff', good: '#6dff8a', cap: '#ffd166', dim: 'rgba(230,236,255,.75)', bad: '#ff5a4d' };
+function txt(s, x, y, { size = 48, font = 'Teko', weight = 700, fill = '#fff', stroke = null, sw = 6, align = 'center', base = 'middle', alpha = 1, spacing = 0, shadow = null, grad = null, max = undefined } = {}) {
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.font = `${weight} ${size}px '${font}'`;
+  ctx.textAlign = align; ctx.textBaseline = base;
+  if (spacing) ctx.letterSpacing = spacing + 'px';
+  if (shadow) { ctx.shadowColor = shadow; ctx.shadowBlur = size * 0.35; }
+  if (stroke) { ctx.lineJoin = 'round'; ctx.strokeStyle = stroke; ctx.lineWidth = sw; ctx.strokeText(s, x, y, max); }
+  ctx.shadowBlur = 0;
+  if (grad) { const g = ctx.createLinearGradient(0, y - size * 0.5, 0, y + size * 0.5); grad.forEach((c, i) => g.addColorStop(i / (grad.length - 1), c)); ctx.fillStyle = g; } else ctx.fillStyle = fill;
+  ctx.fillText(s, x, y, max);
+  ctx.restore();
+}
+// how wide a line of text is drawn
+function measure(s, size, font = 'Chakra Petch', weight = 600) {
+  ctx.save(); ctx.font = `${weight} ${size}px '${font}'`; const w = ctx.measureText(s).width; ctx.restore();
+  return w;
+}
+function box(x, y, w, h, fill = 'rgba(8,11,18,.82)', alpha = 1, stroke = null, r = 10) {
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill();
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+  ctx.restore();
+}
+const fadeIn = (t0, d = 0.35) => clamp((T - t0) / d, 0, 1);
+const window01 = (t0, t1, d = 0.35) => Math.min(fadeIn(t0, d), clamp((t1 - T) / d, 0, 1));
+function arrow(a, b, color, width = 6, alpha = 1) {
+  if (alpha <= 0) return;
+  const ang = Math.atan2(b.y - a.y, b.x - a.x);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round';
+  ctx.shadowColor = color; ctx.shadowBlur = 14;
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x - Math.cos(ang) * 18, b.y - Math.sin(ang) * 18); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(b.x, b.y);
+  ctx.lineTo(b.x - Math.cos(ang - 0.42) * 28, b.y - Math.sin(ang - 0.42) * 28);
+  ctx.lineTo(b.x - Math.cos(ang + 0.42) * 28, b.y - Math.sin(ang + 0.42) * 28);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function line(a, b, color, width = 3, alpha = 1, dash = null) {
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = width; if (dash) ctx.setLineDash(dash);
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore();
+}
+function chapter(n, title, t0) {
+  const a = fadeIn(t0, 0.5);
+  box(48, 44, 96 + title.length * 22, 64, 'rgba(8,11,18,.78)', a);
+  txt(String(n), 78, 78, { size: 46, fill: C.cap, alpha: a });
+  txt(title, 108, 79, { size: 42, fill: '#fff', align: 'left', alpha: a, spacing: 1 });
+}
+// a card of rows: [text, value, alpha, value colour, text colour]
+function card(x, y, title, rows, a = 1, w = 760, { mono = false } = {}) {
+  if (a <= 0) return;
+  // (wide enough for its title and every row)
+  const fs = mono ? 28 : 30, ff = mono ? 'monospace' : 'Chakra Petch', fw = mono ? 700 : 600;
+  w = Math.max(w, measure(title, 40, 'Teko', 700) + 56, ...rows.map((r) => measure(r[0], fs, ff, fw) + (r[1] != null ? measure(r[1], 34, 'Chakra Petch', 700) + 50 : 0) + 64));
+  w = Math.min(w, 1880 - x);
+  const h = 70 + rows.length * 50;
+  box(x, y, w, h, 'rgba(8,11,18,.86)', a, 'rgba(255,209,102,.35)');
+  txt(title, x + 26, y + 38, { size: 40, fill: C.cap, align: 'left', alpha: a });
+  rows.forEach((r, i) => {
+    const ra = typeof r[2] === 'number' ? Math.min(a, r[2]) : a;
+    txt(r[0], x + 30, y + 92 + i * 50, { size: fs, font: ff, weight: fw, fill: r[4] || '#dfe6ff', align: 'left', alpha: ra, max: w - 60 - (r[1] != null ? measure(r[1], 34, 'Chakra Petch', 700) + 40 : 0) });
+    if (r[1] != null) txt(r[1], x + w - 28, y + 92 + i * 50, { size: 34, font: 'Chakra Petch', weight: 700, fill: r[3] || C.cap, align: 'right', alpha: ra });
+  });
+}
+function caption(s, t0, t1, y = 1000) {
+  const a = window01(t0, t1, 0.25);
+  if (a <= 0) return;
+  ctx.save(); ctx.font = "700 54px 'Teko'"; const w = ctx.measureText(s).width + 70; ctx.restore();
+  box(960 - w / 2, y - 40, w, 74, 'rgba(8,11,18,.8)', a);
+  txt(s, 960, y, { size: 54, fill: '#fff', alpha: a });
+}
+// a big number with a label under it
+function stat(x, y, value, label, color, a = 1, size = 110) {
+  if (a <= 0) return;
+  const w = Math.max(measure(value, size, 'Teko', 700), measure(label, 36, 'Teko', 700)) + 70;
+  box(x - w / 2, y - size * 0.55, w, size * 1.35, 'rgba(8,11,18,.82)', a);
+  txt(value, x, y, { size, fill: color, stroke: '#000', sw: 8, alpha: a });
+  txt(label, x, y + size * 0.55, { size: 36, fill: C.dim, stroke: '#000', sw: 5, alpha: a });
+}
+function logo(x, y, size, a = 1) {
+  txt('BEASTWARS', x + 6, y + 9, { size, font: 'Russo One', weight: 400, fill: '#3a1200', alpha: a * 0.9 });
+  txt('BEASTWARS', x, y, { size, font: 'Russo One', weight: 400, grad: ['#fff3d6', '#ffd166', '#ff7a1a'], alpha: a, shadow: 'rgba(255,110,20,.6)' });
+}
+function vignette() {
+  const v = ctx.createRadialGradient(960, 540, 420, 960, 540, 1200);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.55)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, 1920, 1080);
+}
+function fade(a) { if (a > 0) { ctx.fillStyle = `rgba(0,0,0,${clamp(a, 0, 1)})`; ctx.fillRect(0, 0, 1920, 1080); } }
+// a horizontal bar that grows to `value` of `max`, with the number counting up
+function bar(x, y, w, h, value, max, color, label, a, grow, unit = 'fps') {
+  if (a <= 0) return;
+  box(x, y, w, h, 'rgba(255,255,255,.08)', a, null, 8);
+  const k = ease(grow);
+  box(x, y, Math.max(8, (w * value * k) / max), h, color, a, null, 8);
+  txt(label, x - 24, y + h / 2 + 2, { size: 46, fill: '#fff', align: 'right', alpha: a });
+  txt(`${Math.round(value * k)} ${unit}`, x + Math.max(8, (w * value * k) / max) + 20, y + h / 2 + 2, { size: 58, fill: color, align: 'left', alpha: a });
+}
+// ---------------------------------------------------------------- the hardware: a CPU chip, a GPU card
+// and the work between them. load 0..1 lights the CPU's cores and spins
+// the GPU's fans; flow 0..1 is how much goes over the bus each frame.
+let SEC = null; // the section being drawn
+let DT = 1 / 30;
+const heat = (k) => `hsl(${lerp(205, 6, k)}, 88%, ${lerp(28, 56, k)}%)`;
+function meter(x, y, w, load, a, text) {
+  box(x, y, w, 16, 'rgba(255,255,255,.1)', a, null, 8);
+  box(x, y, Math.max(8, w * load), 16, heat(load), a, null, 8);
+  if (text) txt(text, x + w / 2, y + 40, { size: 30, font: 'Chakra Petch', weight: 700, fill: heat(Math.max(load, 0.5)), alpha: a });
+}
+function cpuChip(x, y, load, a) {
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(x, y);
+  ctx.fillStyle = '#c9a75e';
+  for (let i = 0; i < 9; i++) { const p = -80 + i * 20; ctx.fillRect(p - 3, -112, 6, 16); ctx.fillRect(p - 3, 96, 6, 16); ctx.fillRect(-112, p - 3, 16, 6); ctx.fillRect(96, p - 3, 16, 6); }
+  ctx.fillStyle = '#161c28'; ctx.beginPath(); ctx.roundRect(-98, -98, 196, 196, 14); ctx.fill();
+  ctx.strokeStyle = C.cool; ctx.lineWidth = 3; ctx.stroke();
+  ctx.shadowColor = heat(load); ctx.shadowBlur = 30 * load;
+  for (let i = 0; i < 8; i++) {
+    const cx = -60 + (i % 4) * 40, cy = -28 + Math.floor(i / 4) * 56;
+    const busy = clamp(load * 1.15 - 0.1 + 0.18 * Math.sin(T * 11 + i * 2.3), 0, 1);
+    ctx.fillStyle = heat(busy); ctx.fillRect(cx - 15, cy - 22, 30, 44);
+  }
+  ctx.shadowBlur = 0;
+  ctx.restore();
+  txt('CPU', x, y - 140, { size: 40, fill: '#fff', alpha: a });
+  meter(x - 110, y + 132, 220, load, a, `${Math.round(load * 100)}%`);
+}
+let fan = 0;
+function gpuCard(x, y, load, a) {
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(x, y);
+  ctx.fillStyle = '#c9a75e';
+  for (let i = 0; i < 14; i++) ctx.fillRect(-120 + i * 14, 70, 9, 18); // the gold fingers
+  ctx.fillStyle = '#161c28'; ctx.beginPath(); ctx.roundRect(-150, -80, 300, 152, 16); ctx.fill();
+  ctx.strokeStyle = C.good; ctx.lineWidth = 3; ctx.stroke();
+  fan += DT * (1.5 + load * 26);
+  for (const fx of [-72, 72]) {
+    ctx.save(); ctx.translate(fx, -4);
+    ctx.fillStyle = '#0b0f16'; ctx.beginPath(); ctx.arc(0, 0, 58, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(109,255,138,.5)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.rotate(fan * (fx < 0 ? 1 : -1));
+    ctx.fillStyle = heat(load * 0.8);
+    for (let b = 0; b < 7; b++) { ctx.rotate((Math.PI * 2) / 7); ctx.beginPath(); ctx.ellipse(28, 0, 24, 9, 0.5, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = '#2a3346'; ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+  txt('GPU', x, y - 140, { size: 40, fill: '#fff', alpha: a });
+  meter(x - 110, y + 132, 220, load, a, `${Math.round(load * 100)}%`);
+}
+// the CPU at the left, the GPU at the right, packets on the bus between
+function hardware({ cpu, gpu, flow = 0, flowLabel = '', flowColor = C.hot, cpuTasks = [], gpuTasks = [], a = 1, x = 1290, y = 300, gap = 450, pulse = null }) {
+  if (a <= 0) return;
+  // the panel holds both columns and their task lines, and stays on screen
+  const tw = (list) => Math.max(0, ...list.map((t) => measure(t, 28)));
+  const hc = Math.max(170, tw(cpuTasks) / 2 + 28), hg = Math.max(170, tw(gpuTasks) / 2 + 28);
+  x -= Math.max(0, x + gap + hg - 1890);
+  box(x - hc, y - 190, gap + hc + hg, 400 + Math.max(cpuTasks.length, gpuTasks.length) * 38, 'rgba(8,11,18,.82)', a, 'rgba(255,255,255,.12)', 16);
+  cpuChip(x, y, cpu, a);
+  gpuCard(x + gap, y, gpu, a);
+  const x0 = x + 120, x1 = x + gap - 160;
+  line({ x: x0, y }, { x: x1, y }, 'rgba(255,255,255,.18)', 14, a);
+  const n = Math.round(flow * 7);
+  for (let k = 0; k < n; k++) { const f = (T * (1 + flow * 2.2) + k / n) % 1; box(lerp(x0, x1 - 22, f), y - 11, 22, 22, flowColor, a, null, 4); }
+  if (pulse != null && pulse < 1) box(lerp(x0, x1 - 22, pulse), y - 13, 26, 26, flowColor, a, null, 4);
+  // the bus label between the two meters, a line per part
+  if (flowLabel) flowLabel.split(' · ').forEach((l, i, all) => txt(l, x + gap / 2, y + 150 + i * 30, { size: 26, font: 'Chakra Petch', weight: 700, fill: flowColor, alpha: a, max: gap - 240 }));
+  cpuTasks.forEach((t, i) => txt(t, x, y + 214 + i * 38, { size: 28, font: 'Chakra Petch', weight: 600, fill: C.dim, alpha: a }));
+  gpuTasks.forEach((t, i) => txt(t, x + gap, y + 214 + i * 38, { size: 28, font: 'Chakra Petch', weight: 600, fill: C.good, alpha: a }));
+}
+// the switch from before to after: 0 before tNow, easing to 1 just after
+const swap = (tNow) => ease((T - tNow) / 0.8);
+
+// a camera up close on a beast's face (from `deg` round it, `dist` off
+// its head, fov wide for the uncanny close-up), looking just past the eyes
+const _hp = new THREE.Vector3();
+function faceCam(m, deg, dist, { fov = 75, up = 4, side = 0 } = {}) {
+  m.root.updateMatrixWorld(true);
+  m.head.getWorldPosition(_hp);
+  const yaw = m.root.rotation.z + deg * D2R;
+  lab.cam.fov = fov;
+  aim([_hp.x + Math.cos(yaw) * dist - Math.sin(yaw) * side, _hp.y + Math.sin(yaw) * dist + Math.cos(yaw) * side, _hp.z + up], [_hp.x, _hp.y, _hp.z + 2]);
+  return _hp;
+}
+const camPos = () => lab.cam.position;
+
+// a label over a point in the lab
+function tag(p3, s, color = '#fff', size = 40, a = 1, sub = null) {
+  const p = project(lab.cam, p3);
+  if (p.behind) return;
+  const w = Math.max(measure(s, size, 'Teko', 700), sub ? measure(sub, size * 0.7, 'Teko', 700) : 0) + 36;
+  box(p.x - w / 2, p.y - size * 0.6, w, size * (sub ? 1.95 : 1.2), 'rgba(8,11,18,.78)', a, null, 8);
+  txt(s, p.x, p.y, { size, fill: color, stroke: '#000', sw: 6, alpha: a });
+  if (sub) txt(sub, p.x, p.y + size * 0.8, { size: size * 0.7, fill: C.dim, stroke: '#000', sw: 5, alpha: a });
+}
+
+// a dot over a point in the lab
+function dot(p3, color, r = 7, a = 1) {
+  const p = project(lab.cam, p3);
+  if (p.behind || a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = color; ctx.strokeStyle = '#000'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore();
+}
+// the arena with a camera of our own (the bots still fight)
+function renderArenaAt(st, dt, pos, look) {
+  st.time += dt;
+  st.bots.update(dt);
+  st.cam.position.set(...pos);
+  st.cam.lookAt(...look);
+  st.cam.updateProjectionMatrix();
+  st.view.update(dt, st.cam.position);
+  arenaBlobs(st);
+  updateMaterials(st.time);
+  st.composer.render();
+}
+// the pickups in false colour: a batch keeps its own vertex shader (the
+// pivots and the spin are in there), in one colour; what's left as usual
+const FC_VIVID = [0xff3fd2, 0xffe03f, 0x3fe6ff, 0xff6a2a, 0x9dff3f, 0xa874ff];
+function fcPickups(view, on) {
+  for (const m of view.itemBatch?.meshes || []) {
+    if (on && !m.userData.fcMat) {
+      m.userData.realMat = m.material;
+      const fm = view.itemBatch.material(new THREE.MeshLambertMaterial({ flatShading: true }));
+      fm.vertexColors = false;
+      fm.color.set(FC_VIVID[(fcPickups.n = (fcPickups.n || 0) + 1) % FC_VIVID.length]); // (unmistakably not their own colours)
+      m.userData.fcMat = fm;
+    }
+    if (m.userData.fcMat) m.material = on ? m.userData.fcMat : m.userData.realMat;
+  }
+  for (const v of view.itemViews) falseColour(v.group, on);
+}
+function pickupDraws(view) {
+  let n = 0;
+  for (const m of view.itemBatch?.meshes || []) if (m.visible) n++;
+  for (const v of view.itemViews) if (v.group.visible) n += draws(v.group);
+  return n;
+}
+// the pickups back as the game draws them (after the pickups chapter)
+function arenaReset(st) {
+  if (!st.touched) return;
+  st.touched = false;
+  st.view.setItems(null);
+  fcPickups(st.view, false);
+}
+
+// ---------------------------------------------------------------- sections
+const sections = IDS.map((id, i) => ({ id, start: i === 0 ? 0 : VO[id] - 0.6, end: i + 1 < IDS.length ? VO[IDS[i + 1]] - 0.6 : TL.duration }));
+const first = BENCH.steps[0], last = BENCH.steps[BENCH.steps.length - 1];
+const speedup = last.fps / first.fps;
+
+const RENDER = {
+  // ---- 1. the hook: the timedemo, before and after
+  async '01_hook'(dt, s0) {
+    const st = await arena('bsp:cpm22:all');
+    renderArena(st, dt, 1);
+    vignette();
+    const tBefore = at('01_hook', 'morning', 5), tNow = at('01_hook', 'now', 9.5), tHow = at('01_hook', 'here', 15);
+    const a = window01(tBefore - 0.3, tHow + 0.2);
+    if (a > 0) {
+      box(250, 760, 1420, 250, 'rgba(8,11,18,.8)', a);
+      txt('TIMEDEMO · AEROWALK (cpm22) · 7 bots · 60 s', 960, 800, { size: 40, fill: C.dim, alpha: a, spacing: 2 });
+      bar(560, 840, 820, 60, first.fps, last.fps * 1.1, C.hot, 'THIS MORNING', a, (T - tBefore) / 1.6);
+      bar(560, 920, 820, 60, last.fps, last.fps * 1.1, C.good, 'NOW', fadeIn(tNow) * a, (T - tNow) / 1.6);
+    }
+    if (T > tHow) {
+      const k = ease((T - tHow) / 0.6);
+      fade(k * 0.55);
+      txt('THE OPTIMIZATION DAY', 960, 470, { size: 140, font: 'Russo One', weight: 400, grad: ['#fff3d6', '#ffd166', '#ff7a1a'], alpha: k });
+      txt(`${speedup.toFixed(1)}× THE FRAME RATE IN ONE DAY`, 960, 580, { size: 56, fill: '#fff', alpha: k, spacing: 3 });
+    }
+    fade(1 - fadeIn(0, 0.8));
+  },
+  // ---- 2. measuring: record and timedemo
+  async '02_measure'(dt, s0) {
+    const st = await arena('bsp:cpm22:all');
+    renderArena(st, dt, 0.5);
+    fade(0.55); vignette();
+    chapter(1, 'A FAIR TEST', s0.start);
+    const P = (w, d, n) => at('02_measure', w, d, n);
+    const tRec = P('record', 6.5), tPlay = P('plays', 10), tStep = P('every', 14.5), tSeed = P('seeded', 19), tSame = P('same', 22);
+    // the recording: a tape of server messages
+    const ar = fadeIn(tRec);
+    if (ar > 0) {
+      txt('RECORD', 250, 250, { size: 54, fill: C.cool, align: 'left', alpha: ar });
+      txt('everything the server sends a spectator, with the time it arrived', 250, 296, { size: 32, font: 'Chakra Petch', weight: 600, fill: C.dim, align: 'left', alpha: ar });
+      box(250, 330, 1420, 90, 'rgba(8,11,18,.8)', ar, 'rgba(79,209,255,.5)');
+      const n = Math.min(60, Math.floor((T - tRec) * 14));
+      for (let i = 0; i < n; i++) {
+        const big = i % 2 === 0;
+        box(270 + i * 23.3, big ? 345 : 360, 16, big ? 60 : 30, big ? 'rgba(79,209,255,.85)' : 'rgba(255,209,102,.8)', ar, null, 3);
+      }
+    }
+    // the playback: the clock steps a fixed amount per frame
+    const ap = fadeIn(tPlay);
+    if (ap > 0) {
+      txt('TIMEDEMO', 250, 520, { size: 54, fill: C.good, align: 'left', alpha: ap });
+      txt('the real client plays it back · its clock no longer follows the wall', 250, 566, { size: 32, font: 'Chakra Petch', weight: 600, fill: C.dim, align: 'left', alpha: ap });
+      box(250, 600, 1420, 140, 'rgba(8,11,18,.8)', ap, 'rgba(109,255,138,.5)');
+      const as = fadeIn(tStep);
+      const f = Math.max(0, Math.floor((T - tStep) * 24));
+      for (let i = 0; i < 28; i++) line({ x: 280 + i * 50, y: 615 }, { x: 280 + i * 50, y: 675 }, i <= f % 28 ? C.good : 'rgba(255,255,255,.2)', 4, as);
+      txt(`frame ${f}  ·  clock ${(f * 16.667).toFixed(1)} ms`, 1650, 708, { size: 36, font: 'Chakra Petch', weight: 700, fill: C.good, align: 'right', alpha: as });
+    }
+    card(250, 770, 'tools/demo.js', [
+      ['every frame: clock += 16.667 ms, then the messages that are due', null, fadeIn(tStep)],
+      ['Math.random seeded: the same frames on every run', null, fadeIn(tSeed)],
+    ], fadeIn(tStep), 1420);
+    caption('only how long the frames take can change', tSame + 0.5, s0.end, 160);
+  },
+  // ---- 3. the profile: draw calls
+  '03_problem'(dt, s0) {
+    hideAll();
+    B1.setPowerups([]);
+    const P = (w, d) => at('03_problem', w, d);
+    const tc = Math.min(P('colours', 15), P('colors', 15));
+    const on = T > tc - 0.2;
+    beastFalse(B1, on);
+    stand(B1, [0, 0], 90, dt);
+    // an eyeball-close stare into the lens, pulling back to the whole beast
+    const t = T - s0.start;
+    if (t < 4.2) {
+      B1.setGaze(camPos());
+      const k = ease((t - 2) / 2.2);
+      faceCam(B1, 0, lerp(22, 90, k), { fov: lerp(95, 60, k), side: lerp(-6, 0, k) });
+    } else {
+      B1.setGaze(null);
+      orbit([0, 0, 30], 170, 40, 70 + (t - 4.2) * 9, 4);
+    }
+    renderLab(dt, [0, 0, 0]);
+    chapter(2, 'WHERE THE TIME WENT', s0.start);
+    card(60, 160, 'every frame, on the processor', [
+      ['walk the scene graph, update every matrix', null, fadeIn(P('walking', 5))],
+      ['one draw call per mesh and material', null, fadeIn(P('issuing', 7.5))],
+    ], fadeIn(s0.start + 0.5), 760);
+    const nd = draws(B1.root);
+    hardware({
+      cpu: 0.96, gpu: 0.22, flow: 1, flowLabel: 'draw calls', flowColor: C.hot,
+      cpuTasks: [`scene graph: ${nodes(B1.root)} objects / beast`, 'matrices', `draw calls: ${nd} / beast`],
+      gpuTasks: ['waiting...'],
+      a: fadeIn(P('graphics', 2.2)),
+    });
+    caption('draw fewer things', P('simple', 19) + 0.6, s0.end);
+  },
+  // ---- 4. the powerup glow: a rim in the body's own shader
+  '04_glow'(dt, s0) {
+    hideAll();
+    beastFalse(B1, false);
+    const P = (w, d) => at('04_glow', w, d);
+    const tNow = P('now', 9.5), tBloom = P('bloom', 14), tNo = at('04_glow', 'no', 16, 1);
+    // cycle the colours while it glows: quad, then regen, then haste
+    const pw = ['quad', 'regen', 'haste'][Math.floor(Math.max(0, T - tNow) / 2.4) % 3];
+    B1.setPowerups(T > tNow ? [pw] : [], T);
+    stand(B1, [0, 0], 90, dt);
+    B1.setGaze(camPos());
+    const t = T - s0.start;
+    const kz = ease((T - tBloom + 0.5) / 2);
+    orbit([0, 0, 30], lerp(175, 120, kz), lerp(40, 22, kz), 50 + t * 12, 4);
+    renderLab(dt, [0, 0, 0]);
+    chapter(3, 'THE POWER-UP GLOW', s0.start);
+    card(60, 160, 'before', [
+      ['a scaled copy of every body part', null],
+      ['extra scene objects per beast', '~75', 1, C.hot],
+      ['extra draws while powered up', '~75', 1, C.hot],
+    ], window01(P('scaled', 2.5), tNow + 0.2), 820);
+    card(60, 160, "now: in the body's own shader (GridLight)", [
+      ['a rim of light in the power-up\'s colour', null, 1, null, C.good],
+      ['extra meshes · extra draws', '0', fadeIn(tNo), C.good],
+    ], fadeIn(tNow), 820);
+    card(60, 420, 'fragment shader', [
+      ['pf = 1.0 - abs(dot(normal, viewDir));', null, 1, null, C.good],
+      ['emissive += uPowCol * (0.45 + 3.0 * pf * pf);', null, fadeIn(P('pulsing', 11)), null, C.good],
+    ], fadeIn(tNow + 0.8), 820, { mono: true });
+    const k = swap(tNow);
+    hardware({
+      cpu: lerp(0.85, 0.12, k), gpu: lerp(0.3, 0.4, k), flow: lerp(1, 0.05, k),
+      flowLabel: k < 0.5 ? '~75 extra draws' : 'one colour uniform', flowColor: k < 0.5 ? C.hot : C.good,
+      cpuTasks: k < 0.5 ? ['~75 copies of the body', 'their matrices, every frame'] : ['set the colour'],
+      gpuTasks: k < 0.5 ? [] : ['a rim on every pixel', 'bloom does the halo'],
+      a: fadeIn(P('scaled', 2.5)),
+    });
+  },
+  // ---- 5. bakeRigid
+  '05_bake'(dt, s0) {
+    hideAll();
+    const P = (w, d) => at('05_bake', w, d);
+    const tAfter = P('after', 14);
+    const now = T > tAfter;
+    const fc = T > P('before', 12) - 0.4;
+    const row = now ? gunsAfter : gunsBefore;
+    row.forEach((g, i) => {
+      falseColour(g, fc);
+      g.visible = true;
+      g.position.set(-380 + i * 190, 0, 40);
+      g.rotation.set(0, 0, 0.6 + Math.sin(T * 0.6 + i) * 0.35);
+    });
+    // a beast up close in the corner of the frame, eyeing one gun after another
+    beastFalse(B2, false);
+    B2.setGaze(row[Math.floor((T - s0.start) / 1.6) % row.length].position);
+    stand(B2, [230, -260], 125, dt);
+    aim([0, -560, 260], [0, 0, 30]);
+    renderLab(dt, [0, 0, 0]);
+    chapter(4, 'BAKE RIGID', s0.start);
+    const sum = (r) => r.reduce((n, g) => n + draws(g), 0);
+    card(60, 160, 'bakeRigid(root, keep) · render/weapons.js', [
+      ['every static mesh, at any depth: one mesh per material', null, fadeIn(P('merges', 5))],
+      ['what\'s left keeps still: matrixAutoUpdate = false', null, fadeIn(P('freezes', 9))],
+      ['guns · pickups · dropped guns · rockets · grenades · gibs', null, fadeIn(P('guns', 1))],
+    ], fadeIn(s0.start + 0.4), 1100);
+    if (fc) {
+      const a = fadeIn(P('before', 12) - 0.4);
+      row.forEach((g, i) => tag([g.position.x, 0, 95], String(draws(g)), now ? C.good : C.hot, 56, a));
+      stat(1600, 760, String(sum(row)), now ? 'draws: after' : 'draws: before', now ? C.good : C.hot, a, 130);
+      if (now) txt(`was ${sum(gunsBefore)}`, 1600, 930, { size: 44, fill: C.hot, stroke: '#000', sw: 6, alpha: fadeIn(tAfter + 0.4) });
+    }
+  },
+  // ---- 6. GPU particles
+  '06_particles'(dt, s0) {
+    hideAll();
+    const t = T - s0.start;
+    const k = Math.floor(t / 1.3);
+    if (this.k !== k) {
+      this.k = k;
+      this.p = [Math.sin(k * 2.1) * 90, Math.cos(k * 1.3) * 60, 40];
+      if (k % 3 === 2) lab.effects.confetti([this.p[0], this.p[1], 20], [0xffd166, 0x4fd1ff, 0xff6a4d, 0x6dff8a]);
+      else { lab.effects.explosion(this.p, 'rocket'); cue('explode', 0.55); }
+    }
+    // a beast's face at the bottom of the frame, following every blast
+    beastFalse(B3, false);
+    B3.setGaze(new THREE.Vector3(...this.p));
+    stand(B3, [200, -300], 110, dt);
+    aim([0, -620, 220], [0, 0, 80]);
+    renderLab(dt, [0, 0, 0]);
+    chapter(5, 'PARTICLES ON THE GPU', s0.start);
+    const P = (w, d) => at('06_particles', w, d);
+    const tNow = P('now', 7);
+    card(60, 160, 'before: every particle, every frame', [
+      ['step it on the CPU (velocity, drag, gravity)', null],
+      ['upload the buffer to the GPU', null],
+    ], window01(s0.start + 0.6, tNow + 0.2), 900);
+    card(60, 160, 'now: written once, when it spawns', [
+      ['aStart · aVel · drag · gravity · spin · size · colour', null, fadeIn(tNow)],
+      ['per frame: only uTime changes', null, fadeIn(P('clock', 20)), null, C.good],
+    ], fadeIn(tNow), 900);
+    const sw = swap(tNow);
+    hardware({
+      cpu: lerp(0.9, 0.12, sw), gpu: lerp(0.3, 0.5, sw), flow: lerp(1, 0, sw),
+      flowLabel: sw < 0.5 ? 'buffer upload · every frame' : 'once per spawn', flowColor: sw < 0.5 ? C.hot : C.good,
+      pulse: sw >= 1 ? (t % 1.3) / 0.35 : null,
+      cpuTasks: sw < 0.5 ? ['step every particle', 'velocity · drag · gravity'] : ['spawn: write the slots'],
+      gpuTasks: sw < 0.5 ? [] : ['position from uTime', `uTime = ${t.toFixed(2)}`],
+      a: fadeIn(s0.start + 0.6),
+    });
+    card(60, 760, 'vertex shader: the closed form', [
+      ['off = (v + vt)·(1 − e^(−drag·age)) / drag − vt·age', null, 1, null, C.good],
+    ], fadeIn(P('closed', 16)), 1100, { mono: true });
+  },
+  // ---- 7. deaths
+  '07_deaths'(dt, s0) {
+    hideAll();
+    const P = (w, d) => at('07_deaths', w, d);
+    const t0 = P('now', 5);
+    const variants = ['blown', 'crumple', 'spin'];
+    BD.forEach((m, i) => {
+      const o = [-170 + i * 170, 0];
+      const tDie = t0 + 0.6 + i * 0.9;
+      const cycle = 4.2;
+      const k = T < tDie ? -1 : (T - tDie) % cycle;
+      if (k < 0 || k < this['last' + i]) { m.resetPose(); m.death = null; }
+      this['last' + i] = k;
+      m.setGaze(camPos());
+      if (k < 0) { stand(m, o, -80, dt); return; }
+      pose(m, { o: [o[0], o[1], 24.125], yaw: -80, v: i === 0 ? [-60, -400, 0] : [0, 0, 0], dead: true, deadTime: k }, dt);
+      if (m.death && m.death.variant !== variants[i]) m.death.variant = variants[i];
+      tag([o[0], o[1], 110], variants[i], C.cap, 46, fadeIn(tDie));
+    });
+    // a witness, nose to the lens, watching the middle one go
+    B1.setPowerups([]);
+    beastFalse(B1, false);
+    B1.setGaze(BD[1].root.position.clone().setZ(30));
+    stand(B1, [-130, -180], 60, dt);
+    aim([0, -400, 140], [0, 0, 30]);
+    renderLab(dt, [0, 0, 0]);
+    chapter(6, 'DEATHS WITHOUT RAGDOLLS', s0.start);
+    card(60, 840, 'before: per death', [
+      ['copy the whole rig', null, 1, null, C.hot],
+      ['simulate it', null, 1, null, C.hot],
+    ], window01(s0.start + 0.6, t0 + 0.2), 620);
+    card(60, 840, 'now: render/models.js updateDeath', [
+      ['the body\'s own death animation, where it fell', null, 1, null, C.good],
+      ['no copies · no simulation', null, fadeIn(P('copies', 12))],
+    ], fadeIn(t0), 820);
+    const sw = swap(t0);
+    hardware({
+      cpu: lerp(0.8, 0.2, sw), gpu: 0.35, flow: lerp(0.6, 0.3, sw), flowColor: sw < 0.5 ? C.hot : C.good,
+      flowLabel: sw < 0.5 ? 'a whole rig of parts' : 'one body',
+      cpuTasks: sw < 0.5 ? ['copy the rig', 'simulate it, every frame'] : ['an animation curve'],
+      a: fadeIn(s0.start + 0.6), y: 260,
+    });
+  },
+  // ---- 8. level of detail
+  '08_lod'(dt, s0) {
+    hideAll();
+    const P = (w, d) => at('08_lod', w, d);
+    const tGun = Math.min(P('four', 3), P('450', 3)), tBody = Math.min(P('eight', 8), P('800', 8)), tTell = P('can', 14), tBench = P('benchmark', 16);
+    BL.setGunLod(T > tGun - 0.3);
+    BL.setBodyLod(T > tBody - 0.3);
+    const fc = T > tBench - 0.3;
+    B1.setPowerups([]);
+    beastFalse(B1, fc); falseColour(BL.root, fc);
+    BL.setFurShells(fc || BL.bodyFar ? 0 : 5); // (fur shells end at 900 in the game)
+    B1.setGaze(camPos()); BL.setGaze(camPos());
+    stand(B1, [-60, 0], 100, dt);
+    stand(BL, [60, 0], 80, dt);
+    const close = T > tBody + 0.4 && T < tTell - 0.3;
+    if (close) {
+      // nose to nose with the far version: its texture is in its vertex colours now
+      const k = ease((T - tBody - 0.4) / 2.5);
+      faceCam(BL, lerp(-30, 20, k), lerp(70, 34, k), { fov: 85, side: lerp(0, 6, k) });
+    } else {
+      // close, then far away at "can't tell"
+      const k = ease((T - tTell + 0.4) / 2.2) * (1 - ease((T - tBench + 0.6) / 1.2));
+      aim([0, -lerp(210, 1300, k), 50 + k * 120], [0, 0, 30]);
+    }
+    renderLab(dt, [0, 0, 0]);
+    chapter(7, 'LEVEL OF DETAIL', s0.start);
+    if (!close && lab.cam.position.length() < 600) {
+      tag([-60, 0, 100], 'near', '#fff', 50, 1, `${draws(B1.root)} draws`);
+      tag([60, 0, 100], 'far', C.good, 50, 1, `${draws(BL.root)} draws`);
+    }
+    if (close) caption('the far body: one mesh, its texture baked into vertex colours', tBody + 0.6, tTell - 0.4, 700);
+    card(60, 820, 'client/game.js', [
+      ['GUN_LOD_DIST: the gun, one flat-coloured mesh', '450', fadeIn(tGun)],
+      ['BODY_LOD_DIST: one skinned mesh, texture in vertex colours', '800', fadeIn(tBody)],
+    ], fadeIn(tGun - 0.3), 1100);
+    card(1180, 160, 'perf.js bench, beasts at 820 units', [
+      ['draws', '197 → 119', 1, C.good],
+      ['frame', '1.01 → 0.83 ms', 1, C.good],
+    ], fadeIn(tBench), 680);
+  },
+  // ---- 9. blob shadows
+  '09_shadows'(dt, s0) {
+    hideAll();
+    const P = (w, d) => at('09_shadows', w, d);
+    const tBlob = P('blob', 7);
+    const blob = T > tBlob - 0.3;
+    sun.castShadow = false; // (a Quake 3 map has no sun: its lightmaps hold the world's shadows)
+    B1.setPowerups([]);
+    // each beast keeps an eye on the pickup ahead of it
+    [B1, B2, B3].forEach((m, i) => { beastFalse(m, false); circleRun(m, [0, 0], 150, 220, i * 2.09, dt); m.setGaze(pickups[(Math.floor((T * 220 / 150 + i * 2.09) / (Math.PI / 2)) + 1) % 4].position); });
+    lab.blobs.begin();
+    pickups.forEach((g, i) => {
+      g.visible = true;
+      const a = i * Math.PI / 2 + Math.PI / 4;
+      g.position.set(Math.cos(a) * 300, Math.sin(a) * 300, 40 + Math.sin(T * 2 + i) * 6);
+      g.rotation.set(0, 0, T * 1.2);
+      if (blob) lab.blobs.add([g.position.x, g.position.y, g.position.z - 20], 40, 0.5);
+    });
+    if (blob) for (const m of [B1, B2, B3]) lab.blobs.add([m.root.position.x, m.root.position.y, m.root.position.z], 56, 0.6);
+    lab.blobs.end();
+    orbit([0, 0, 0], 560, 260, -90 + (T - s0.start) * 5);
+    renderLab(dt, [0, 0, 0], { blobs: true });
+    sun.castShadow = true;
+    chapter(8, 'BLOB SHADOWS', s0.start);
+    card(60, 160, 'Quake 3 maps: shadows live in the lightmaps', [
+      ['nothing that moves casts one', null, 1, null, C.hot],
+    ], window01(s0.start + 0.4, tBlob + 0.2), 900);
+    card(60, 160, "Quake 3's cg_shadows 1 · render/blobshadows.js", [
+      ['a soft disc under every beast and pickup', null, 1],
+      ["along the floor's slope, fading with height", null, fadeIn(P('slope', 12))],
+      [`${lab.blobs.n} blobs`, '1 instanced draw', fadeIn(P('instanced', 18)), C.good],
+    ], fadeIn(tBlob), 900);
+  },
+  // ---- 10. the first visit
+  '10_load'(dt, s0) {
+    hideAll();
+    const P = (w, d) => at('10_load', w, d);
+    // ember light, like the menu's CSS backdrop
+    ctx.fillStyle = '#07080c'; ctx.fillRect(0, 0, 1920, 1080);
+    const t = T - s0.start;
+    for (let i = 0; i < 5; i++) {
+      const x = 960 + Math.sin(t * 0.13 + i * 1.7) * 700, y = 540 + Math.cos(t * 0.11 + i * 2.3) * 360, r = 380 + i * 60;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, i % 2 ? 'rgba(255,110,30,.22)' : 'rgba(255,60,20,.16)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 1920, 1080);
+    }
+    chapter(9, 'THE FIRST VISIT', s0.start);
+    const tNow = P('now', 13), tServer = P('server', 21);
+    const a1 = window01(P('menu', 1), tServer - 0.2), a2 = Math.min(fadeIn(tNow), a1);
+    if (a1 > 0) {
+      box(220, 200, 1640, 280, 'rgba(8,11,18,.82)', a1, 'rgba(255,138,61,.4)', 14);
+      txt('BEFORE', 260, 250, { size: 54, fill: C.hot, align: 'left', alpha: a1 });
+      txt('a bot fight behind the menu: ~40 shader programs to compile first', 260, 300, { size: 34, font: 'Chakra Petch', weight: 600, fill: C.dim, align: 'left', alpha: a1 });
+      const p = Math.min(0.77, (T - P('menu', 1)) / 9);
+      box(260, 340, 1400, 56, 'rgba(255,255,255,.08)', a1, null, 8);
+      box(260, 340, 1400 * p, 56, C.hot, a1, null, 8);
+      txt(`${Math.round(p * 100)}%`, 1700, 369, { size: 50, fill: C.hot, align: 'left', alpha: a1 });
+      txt('20 s+ on a fast PC · a friend\'s browser hung at 77%', 260, 440, { size: 36, font: 'Chakra Petch', weight: 700, fill: '#fff', align: 'left', alpha: fadeIn(P('twenty', 8)) * a1 });
+    }
+    if (a2 > 0) {
+      box(220, 510, 1640, 230, 'rgba(8,11,18,.82)', a2, 'rgba(109,255,138,.4)', 14);
+      txt('NOW', 260, 560, { size: 54, fill: C.good, align: 'left', alpha: a2 });
+      txt('the backdrop is CSS ember light · only the pedestal beast\'s shaders', 260, 610, { size: 34, font: 'Chakra Petch', weight: 600, fill: C.dim, align: 'left', alpha: a2 });
+      const p = clamp((T - tNow - 1) / 0.5, 0, 1);
+      box(260, 650, 1400, 56, 'rgba(255,255,255,.08)', a2, null, 8);
+      box(260, 650, 1400 * p, 56, C.good, a2, null, 8);
+      txt(p >= 1 ? '~0.5 s' : `${Math.round(p * 100)}%`, 1700, 679, { size: 50, fill: C.good, align: 'left', alpha: a2 });
+    }
+    card(260, 260, 'server/static.js · server/preload.js', [
+      ['minified once per version of a file (esbuild)', null, fadeIn(P('minifies', 22))],
+      ['brotli and gzip, off the main thread, kept in memory', null, fadeIn(P('compresses', 23))],
+      ['an ETag on everything: a revisit is a 304 per file', null, fadeIn(P('compresses', 24))],
+      ['<link rel="modulepreload"> for the whole import graph', null, fadeIn(P('lists', 26)), null, C.good],
+    ], fadeIn(tServer), 1400);
+  },
+  // ---- 11. pickups on the GPU (the arena: every pickup on the map)
+  async '11_pickups'(dt, s0) {
+    const st = await arena('bsp:cpm22:all');
+    const v = st.view, P = (w, d) => at('11_pickups', w, d);
+    // the camera circles a busy corner of the map: the pickup with the most others near it
+    if (!st.spot) {
+      let best = null, bn = -1;
+      for (const a of v.itemViews) {
+        const n = v.itemViews.filter((b) => Math.hypot(a.origin[0] - b.origin[0], a.origin[1] - b.origin[1], a.origin[2] - b.origin[2]) < 420).length;
+        if (n > bn && !a.group.userData.aura) { bn = n; best = a; }
+      }
+      st.spot = best.origin;
+      // where the camera sees the most pickups: in its view (a 30 degree
+      // cone round the spot), in the clear, and not too far off
+      const w = st.map.world;
+      let top = -1;
+      for (const sp of v.itemViews) {
+        const o = sp.origin;
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) for (const r of [220, 320, 440]) for (const h of [90, 160, 240]) {
+          const c = [o[0] + Math.cos(a) * r, o[1] + Math.sin(a) * r, o[2] + h];
+          if (w.trace([o[0], o[1], o[2] + 20], c).fraction < 1) continue;
+          const f = [o[0] - c[0], o[1] - c[1], o[2] + 10 - c[2]], fl = Math.hypot(...f);
+          let n = 0;
+          for (const b of v.itemViews) {
+            const d = [b.origin[0] - c[0], b.origin[1] - c[1], b.origin[2] + 8 - c[2]], dl = Math.hypot(...d);
+            if (dl > 900 || (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / (dl * fl) < 0.87) continue;
+            if (w.trace(c, [b.origin[0], b.origin[1], b.origin[2] + 8]).fraction > 0.99) n += 1 - dl / 1800;
+          }
+          if (n > top) { top = n; st.spot = o; st.view0 = { a, r, h }; }
+        }
+      }
+    }
+    const tShare = P('share', 6), tTaken = P('taken', 13), tHand = P('handful', 15);
+    st.touched = true;
+    const fc = T > tShare - 0.2;
+    fcPickups(v, fc);
+    // pickups taken and coming back: the shader folds them away
+    if (T > tTaken - 0.4) {
+      const k = Math.floor((T - tTaken + 0.4) / 0.9);
+      v.setItems(v.itemViews.map((_, i) => ((i * 7 + k) % 5 === 0 ? '0' : '1')).join(''));
+    } else v.setItems(null);
+    const o = st.spot, V = st.view0, ang = V.a + Math.sin((T - s0.start) * 0.25) * 0.12;
+    renderArenaAt(st, dt, [o[0] + Math.cos(ang) * V.r, o[1] + Math.sin(ang) * V.r, o[2] + V.h], [o[0], o[1], o[2] + 10]);
+    vignette();
+    chapter(10, 'PICKUPS ON THE GPU', s0.start);
+    card(60, 160, 'render/itembatch.js', [
+      ["every pickup's still parts, the whole map", null, fadeIn(P('every', 2))],
+      ['one mesh per kind of material', null, fadeIn(tShare)],
+      ['vertex shader: spin · bob · glow pulse', null, fadeIn(P('spins', 9))],
+      ['a taken pickup folds away', null, fadeIn(tTaken)],
+    ], fadeIn(s0.start + 0.5), 820);
+    const nd = pickupDraws(v);
+    const k = swap(tShare);
+    hardware({
+      cpu: lerp(0.8, 0.1, k), gpu: lerp(0.3, 0.42, k), flow: lerp(1, 0.08, k),
+      flowLabel: k < 0.5 ? '~135 draws' : `${nd} draws`, flowColor: k < 0.5 ? C.hot : C.good,
+      cpuTasks: k < 0.5 ? ['every pickup, every part', 'spin · bob · matrices'] : ['the clock'],
+      gpuTasks: k < 0.5 ? [] : ['spin · bob · pulse', 'fold the taken ones'],
+      a: fadeIn(s0.start + 0.8), y: 330,
+    });
+    if (fc) stat(1560, 860, String(nd), `draws for all ${v.itemViews.length} pickups`, C.good, fadeIn(tHand - 0.6), 110);
+  },
+  // ---- 12. gibs and rockets
+  '12_gibs'(dt, s0) {
+    hideAll();
+    const P = (w, d) => at('12_gibs', w, d);
+    const tRocket = at('12_gibs', 'rocket', 6.5, 1), tDraw = P('draw', 9);
+    const t = T - s0.start;
+    // a beast goes to pieces every few seconds: each piece one mesh
+    const cyc = Math.floor(Math.max(0, t - 1) / 3.4);
+    if (t > 1 && this.gibCyc !== cyc) {
+      this.gibCyc = cyc;
+      BG.root.visible = true;
+      stand(BG, [0, 0], 70, dt);
+      lab.effects.limbGibs(BG.detachParts(), [0, 0, 20], [0, 0, 30]);
+      cue('explode', 0.4);
+    }
+    if (t <= 1) stand(BG, [0, 0], 70, dt); else BG.root.visible = false;
+    // rockets circling over it, all of them in one draw per part
+    const nR = T > tRocket - 0.3 ? 12 : 0;
+    this.rk ||= [];
+    for (let i = 0; i < 12; i++) {
+      const key = 'opt' + i, on = i < nR;
+      if (on && !this.rk[i]) { lab.effects.addMissile(key, 'rocket'); this.rk[i] = true; }
+      if (!on && this.rk[i]) { lab.effects.removeRocket(key); this.rk[i] = false; }
+      if (!on) continue;
+      const a = T * 0.9 + (i / 12) * Math.PI * 2, r = 140, h = 105 + Math.sin(T * 1.3 + i) * 15;
+      lab.effects.moveRocket(key, [Math.cos(a) * r, Math.sin(a) * r, h], [-Math.sin(a) * 8, Math.cos(a) * 8, 0]);
+    }
+    if (s0.end - T < 0.1) for (let i = 0; i < 12; i++) if (this.rk[i]) { lab.effects.removeRocket('opt' + i); this.rk[i] = false; }
+    // every draw its own colour: the pieces and the rockets
+    const fc = T > tDraw - 0.3;
+    for (const l of lab.effects.limbs) falseColour(l.obj, fc);
+    for (const k in lab.effects.missiles) for (const m of lab.effects.missiles[k].parts) falseColour(m, fc);
+    orbit([0, 0, 50], 300, 120, -100 + t * 6);
+    renderLab(dt, [0, 0, 0]);
+    chapter(11, 'GIBS AND ROCKETS', s0.start);
+    card(60, 160, 'a flying body part', [
+      ['one mesh, its fur texture sampled into vertex colours', null, fadeIn(P('mesh', 3))],
+      ['every rocket in flight: instanced', null, fadeIn(tRocket)],
+      ['one draw per part, however many fly', null, fadeIn(tDraw), null, C.good],
+    ], fadeIn(s0.start + 0.4), 980);
+    const pieces = lab.effects.limbs.length;
+    let rd = 0;
+    for (const m of lab.effects.missiles.rocket.parts) if (m.visible) rd++;
+    if (fc) {
+      stat(1180, 860, String(pieces), 'flying pieces · 1 draw each', C.good, fadeIn(tDraw - 0.3), 100);
+      stat(1640, 860, String(rd), `draws for ${nR} rockets`, C.good, fadeIn(tDraw), 100);
+    }
+  },
+  // ---- 13. bones are joints
+  '13_bones'(dt, s0) {
+    hideAll();
+    for (const l of lab.effects.limbs) lab.effects.dropLimb(l.obj);
+    lab.effects.limbs.length = 0;
+    B1.setPowerups([]);
+    beastFalse(B1, false);
+    B1.setFurShells(0);
+    const P = (w, d) => at('13_bones', w, d);
+    const tNow = P('now', 3.5), tMat = P('matrix', 9);
+    stand(B1, [0, 0], 90, dt);
+    B1.setGaze(camPos());
+    orbit([0, 0, 30], 150, 30, 30 + (T - s0.start) * 10, 2);
+    renderLab(dt, [0, 0, 0]);
+    // the bones: before, every part; now, the joints and what moves itself
+    B1.root.updateMatrixWorld(true);
+    const bones = B1.skinMeshes[0].skeleton.bones;
+    const parts = [];
+    const walk = (o) => { if (o === B1.weaponMount) return; if (o.isMesh && !o.isSkinnedMesh && !o.userData.isShell && !o.visible) parts.push(o); for (const c of o.children) walk(c); };
+    walk(B1.root);
+    const k = swap(tNow);
+    const list = k < 0.5 ? parts : bones;
+    const col = k < 0.5 ? C.hot : C.good;
+    const rp = B1.root.position;
+    for (const b of list) { b.getWorldPosition(_v); if (_v.distanceTo(rp) < 70 && _v.z > 0) dot([_v.x, _v.y, _v.z], col, k < 0.5 ? 6 : 9, fadeIn(s0.start + 0.6)); }
+    chapter(12, 'BONES ARE JOINTS', s0.start);
+    card(60, 160, 'before: every body part a bone', [
+      ['bone matrices, this beast', String(parts.length), 1, C.hot],
+      ['all 15 species, on average', '77', 1, C.hot],
+    ], window01(s0.start + 0.5, tNow + 0.2), 900);
+    card(60, 160, 'now: render/models.js buildSkin', [
+      ['the joints, and what moves on its own', String(bones.length), 1, C.good],
+      ['all 15 species, on average', '58', 1, C.good],
+      ['still parts: offset baked into their vertices', null, fadeIn(tNow + 1.2)],
+      ['scene matrix update (cpm22 demo)', '330 → 256 µs', fadeIn(tMat), C.good],
+    ], fadeIn(tNow), 900);
+    hardware({
+      cpu: lerp(0.7, 0.45, k), gpu: 0.35, flow: lerp(0.7, 0.45, k),
+      flowLabel: k < 0.5 ? `${parts.length} bone matrices` : `${bones.length} bone matrices`, flowColor: k < 0.5 ? C.hot : C.good,
+      cpuTasks: k < 0.5 ? [`${parts.length} matrices / beast`] : [`${bones.length} matrices / beast`],
+      gpuTasks: ['skin the body'],
+      a: fadeIn(s0.start + 0.8), y: 330,
+    });
+  },
+  // ---- 14. every particle that doesn't bounce on the GPU; none pop out
+  '14_gpu'(dt, s0) {
+    hideAll();
+    const P = (w, d) => at('14_gpu', w, d);
+    const t = T - s0.start;
+    const tLava = P('lava', 4), tBub = P('bubbles', 8), tBlood = P('blood', 10), tPop = P('pops', 13.5);
+    const k = Math.floor(t / 0.7);
+    if (this.k !== k && t > 0.4) {
+      this.k = k;
+      const fx = lab.effects;
+      if (T > tLava - 0.5) for (let i = 0; i < 4; i++) {
+        const a = Math.random() * Math.PI * 2;
+        fx.lavaBlobs.spawn({ pos: [-100, 0, 4], vel: [Math.cos(a) * 90, Math.sin(a) * 90, 300 + Math.random() * 90], life: 2.2, size: 6 + Math.random() * 4, endSize: 2.5, color: 0xff6a18, grav: 800 });
+      }
+      if (T > tBub - 0.5) for (let i = 0; i < 6; i++) fx.slimeBubbles.spawn({ pos: [30 + Math.random() * 60, -60 + Math.random() * 60, 1], vel: [0, 0, 2], life: 0.9 + Math.random() * 0.9, size: 2 + Math.random() * 3.5, color: 0xffffff });
+      if (T > tBlood - 0.5 && k % 2 === 0) fx.bleed.spray([130, 50, 60], [Math.cos(k), Math.sin(k), 0.4], 90, [0xb01818], 0);
+      if (T > tPop - 0.5 && k % 3 === 0) { fx.explosion([Math.sin(k) * 50, 70, 45], 'rocket'); cue('explode', 0.4); }
+    }
+    orbit([10, 20, 60], 330, 70, -90 + t * 4, 20);
+    renderLab(dt, [0, 0, 0]);
+    chapter(13, 'EVERY PARTICLE ON THE GPU', s0.start);
+    card(60, 160, 'render/gpuparticles.js: found once, at spawn', [
+      ['lava blobs: trace their arc when thrown', null, fadeIn(tLava)],
+      ['slime bubbles: their pop scheduled', null, fadeIn(tBub)],
+      ['blood drops: when they land', null, fadeIn(tBlood)],
+      ['nothing pops out: it shrinks and fades', null, fadeIn(tPop), null, C.good],
+    ], fadeIn(s0.start + 0.4), 900);
+    hardware({
+      cpu: 0.1, gpu: 0.5, flow: 0.1, flowLabel: 'once per spawn', flowColor: C.good,
+      cpuTasks: ['spawn: a few traces, once'],
+      gpuTasks: ['flight · landing', 'shrink · fade'],
+      a: fadeIn(s0.start + 0.6), y: 330,
+    });
+  },
+  // ---- 14b. a beast's plain one-colour parts share one skinned mesh
+  '14b_colours'(dt, s0) {
+    hideAll();
+    B1.setPowerups([]);
+    const P = (w, d) => at('14b_colours', w, d);
+    const tNow = P('now', 6), tClose = P('close', 10);
+    beastFalse(B1, T > tNow - 0.2);
+    stand(B1, [0, 0], 90, dt);
+    B1.setGaze(camPos());
+    orbit([0, 0, 30], 140, 30, 60 + (T - s0.start) * 9, 4);
+    renderLab(dt, [0, 0, 0]);
+    chapter(14, 'ONE MESH, MANY COLOURS', s0.start);
+    card(60, 160, 'render/models.js buildSkin', [
+      ['claws, nose, belly, horns, gear', null, fadeIn(s0.start + 0.6)],
+      ['one skinned mesh, colour per vertex', null, fadeIn(tNow)],
+      ['skinned draws, a beast up close', '14 → 6', fadeIn(tClose), C.good],
+      ['cpm22 demo, draws a frame', '170 → 151', fadeIn(tClose + 0.6), C.good],
+    ], fadeIn(s0.start + 0.4), 900);
+    hardware({
+      cpu: lerp(0.5, 0.35, swap(tClose)), gpu: 0.35, flow: lerp(0.6, 0.35, swap(tClose)),
+      flowLabel: T < tClose ? '14 draws a beast' : '6 draws a beast', flowColor: T < tClose ? C.hot : C.good,
+      cpuTasks: ['one draw per material'], gpuTasks: ['colours from the vertices'],
+      a: fadeIn(s0.start + 0.8), y: 330,
+    });
+  },
+  // ---- 14c. the matrix update skips what's hidden
+  async '14c_hidden'(dt, s0) {
+    const st = await arena('bsp:cpm22:all');
+    renderArena(st, dt, 0.7);
+    fade(0.55); vignette();
+    const P = (w, d) => at('14c_hidden', w, d);
+    const tPool = P('pooled', 4), tBones = P('bones', 9), tFrom = P('240', 10);
+    chapter(15, 'WHAT YOU CAN\'T SEE', s0.start);
+    card(60, 160, 'render/matrices.js', [
+      ['pooled effects, waiting to be shown', null, fadeIn(tPool)],
+      ['beasts out of sight', null, fadeIn(tPool + 0.6)],
+      ['a beast\'s far body, gun LOD, shells', null, fadeIn(tPool + 1.2)],
+      ['hidden bones: still updated', null, fadeIn(tBones), null, C.good],
+      ['scene matrix update, a frame', '240 → 98 µs', fadeIn(tFrom), C.good],
+      ['render, a frame', '1041 → 844 µs', fadeIn(tFrom + 0.8), C.good],
+    ], fadeIn(s0.start + 0.4), 900);
+    const k = swap(tFrom);
+    hardware({
+      cpu: lerp(0.55, 0.3, k), gpu: 0.35, flow: 0.35, flowLabel: 'draws', flowColor: C.good,
+      cpuTasks: [k < 0.5 ? 'every node, hidden or not' : 'only what\'s shown'], gpuTasks: ['draw'],
+      a: fadeIn(s0.start + 0.8), y: 330,
+    });
+  },
+  // ---- 14d. what doesn't need hundreds of updates a second: 120 Hz
+  '14d_rates'(dt, s0) {
+    hideAll();
+    B1.setPowerups([]);
+    beastFalse(B1, false);
+    const P = (w, d) => at('14d_rates', w, d);
+    const tList = P('sound', 4), tHz = P('hundred', 9, 1);
+    const o = circleRun(B1, [0, 0], 90, 260, 0, dt);
+    orbit([0, 0, 20], 260, 90, 200 + (T - s0.start) * 6, 10);
+    renderLab(dt, [0, 0, 0]);
+    chapter(16, 'NOT EVERY FRAME', s0.start);
+    card(60, 160, 'at most 120 times a second', [
+      ['the sound listener (WebAudio events)', '120 Hz', fadeIn(tList), C.good],
+      ['the rockets\' roar', '120 Hz', fadeIn(tList + 0.5), C.good],
+      ['the HUD\'s DOM', '120 Hz', fadeIn(tList + 1), C.good],
+      ['fur and feather sway', '120 Hz', fadeIn(tList + 1.5), C.good],
+    ], fadeIn(s0.start + 0.4), 900);
+    // a second of frames against a second of updates
+    const a = fadeIn(s0.start + 0.8);
+    if (a > 0) {
+      box(1000, 160, 860, 230, 'rgba(8,11,18,.82)', a);
+      txt('ONE SECOND', 1430, 200, { size: 36, fill: C.dim, alpha: a, spacing: 2 });
+      txt('frames · 700', 1030, 255, { size: 30, font: 'Chakra Petch', weight: 700, fill: C.hot, align: 'left', alpha: a });
+      for (let i = 0; i < 175; i++) line({ x: 1270 + i * 3.2, y: 240 }, { x: 1270 + i * 3.2, y: 272 }, C.hot, 1.4, a * 0.9);
+      const ah = fadeIn(tHz);
+      txt('updates · 120', 1030, 335, { size: 30, font: 'Chakra Petch', weight: 700, fill: C.good, align: 'left', alpha: ah });
+      for (let i = 0; i < 30; i++) line({ x: 1270 + i * 18.7, y: 320 }, { x: 1270 + i * 18.7, y: 352 }, C.good, 3, ah);
+    }
+    caption('whatever the frame rate', tHz + 0.8, s0.end, 960);
+    void o;
+  },
+  // ---- 15. the result: what changed, before and after
+  async '15_result'(dt, s0) {
+    const st = await arena('bsp:cpm22:all');
+    renderArena(st, dt, 1);
+    fade(0.62); vignette();
+    chapter(17, 'ADD IT UP', s0.start);
+    const P = (w, d) => at('15_result', w, d);
+    const t0 = s0.start + 0.6;
+    const rows = (list, t) => list.map((r, i) => [r, null, fadeIn(t + i * 0.22)]);
+    card(80, 128, 'the morning', rows([
+      'power-up shell: one skinned mesh',
+      'bakeRigid: one mesh per material',
+      'particles move on the GPU',
+      'death animations, no ragdolls',
+      'far guns and bodies: one mesh each',
+      'blob shadows: one instanced draw',
+      'menu ready in half a second',
+    ], t0), fadeIn(t0 - 0.3), 760);
+    card(80, 568, 'the afternoon', rows([
+      'pickups spin and bob on the GPU',
+      'gibs one mesh, rockets instanced',
+      'bones are joints',
+      'every particle that doesn\'t bounce on the GPU',
+      'power-ups glow in the body\'s own shader',
+      'a beast\'s plain parts: one skinned mesh',
+      'the matrix update skips what\'s hidden',
+      'sound, HUD, fur sway: 120 times a second',
+    ], t0 + 1.6), fadeIn(t0 + 1.3), 760);
+    const tFrom = P('from', 2), tMed = P('median', 8), tHead = P('headroom', 14);
+    const a = fadeIn(tFrom);
+    if (a > 0) {
+      const steps = BENCH.steps, top = last.fps * 1.12;
+      box(960, 160, 880, 120 + steps.length * 90, 'rgba(8,11,18,.85)', a);
+      txt('TIMEDEMO · AEROWALK · 7 bots', 1400, 205, { size: 36, fill: C.dim, alpha: a, spacing: 2 });
+      steps.forEach((st, i) => bar(1200, 250 + i * 90, 400, 64, st.fps, top, [C.hot, C.cap, C.good][i] || C.good, st.label, a, (T - tFrom - i * 0.8) / 1.2));
+    }
+    const ab = fadeIn(tMed);
+    if (ab > 0) {
+      box(960, 560, 880, 130, 'rgba(8,11,18,.85)', ab);
+      txt(`median frame  ${first.ms} ms  →  ${last.ms} ms`, 1400, 625, { size: 60, fill: '#fff', alpha: ab });
+    }
+    const ah = fadeIn(tHead);
+    if (ah > 0) txt(`${speedup.toFixed(1)}×`, 1400, 830, { size: 190, font: 'Russo One', weight: 400, grad: ['#fff3d6', '#ffd166', '#ff7a1a'], alpha: ah, shadow: 'rgba(255,110,20,.6)' });
+  },
+  // ---- 16. outro
+  async '16_outro'(dt, s0) {
+    const st = await arena('bsp:cpm22:all');
+    renderArena(st, dt, 1);
+    vignette();
+    const k = ease((T - s0.start - 0.5) / 0.8);
+    fade(k * 0.6);
+    logo(960, 470, 190, k);
+    txt('FREE · IN YOUR BROWSER', 960, 600, { size: 60, fill: '#fff', alpha: k, spacing: 4 });
+    txt('beastwars.dagthom.as', 960, 680, { size: 56, fill: C.cap, alpha: k });
+    fade(clamp((T - (TL.duration - 1.2)) / 1.2, 0, 1));
+  },
+};
+
+// ---------------------------------------------------------------- driver
+async function renderFrame(i) {
+  T = i / FPS;
+  const dt = 1 / FPS;
+  const s0 = sections.find((s) => T >= s.start && T < s.end) || sections[sections.length - 1];
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  SEC = s0; DT = dt; lab.cam.fov = 50;
+  await RENDER[s0.id].call(RENDER, dt, s0);
+  // a soft dip between chapters
+  const into = T - s0.start;
+  if (s0.start > 0 && into < 0.25) fade(0.6 * (1 - into / 0.25));
+  return { section: s0.id, t: T };
+}
+
+await Promise.all(['Russo One', 'Teko', 'Chakra Petch'].flatMap((f) => [document.fonts.load(`700 40px '${f}'`), document.fonts.load(`600 40px '${f}'`)]).map((p) => p.catch(() => {})));
+await document.fonts.load("400 40px 'Russo One'");
+window.trailer = {
+  fps: FPS, duration: TL.duration, frames: Math.round(TL.duration * FPS), renderFrame, events, ready: true,
+  info: { beastNodes: nodes(B1.root), beastDraws: draws(B1.root) },
+};
+</script>
+</body>
+</html>

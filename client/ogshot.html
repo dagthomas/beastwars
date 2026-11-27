@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1200,initial-scale=1">
+<title>Beastwars share image</title>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+<style>
+  @font-face { font-family: 'Russo One'; src: url('/vendor/fonts/russo-one/files/russo-one-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Chakra Petch'; font-weight: 600; src: url('/vendor/fonts/chakra-petch/files/chakra-petch-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Chakra Petch'; font-weight: 700; src: url('/vendor/fonts/chakra-petch/files/chakra-petch-latin-700-normal.woff2') format('woff2'); }
+  html, body { margin: 0; width: 1200px; height: 630px; background: #0d0b0a; overflow: hidden; color: #f5ecdf; font-family: 'Chakra Petch', sans-serif; }
+  canvas { position: absolute; inset: 0; width: 1200px; height: 630px; display: block; }
+  #shade { position: absolute; inset: 0; pointer-events: none;
+    background:
+      linear-gradient(0deg, rgba(10,8,7,.88) 0%, rgba(10,8,7,.55) 17%, transparent 34%),
+      radial-gradient(ellipse 75% 85% at 50% 45%, transparent 55%, rgba(10,8,7,.55) 100%); }
+  #brand { position: absolute; left: 0; right: 0; bottom: 26px; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 44px; }
+  .logo {
+    font-family: 'Russo One', sans-serif; font-size: 92px; line-height: .9; letter-spacing: 2px;
+    background: linear-gradient(180deg, #fff3d6, #ffd166 45%, #ff7a1a 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 4px 0 #5a1f00) drop-shadow(0 10px 26px rgba(255,100,20,.45));
+  }
+  .logo b { font-weight: 400; background: linear-gradient(180deg, #ffd9b3, #ff7a1a 60%, #c2360a); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { font-weight: 700; font-size: 21px; letter-spacing: .2em; margin-top: 10px; text-shadow: 0 2px 8px #000; }
+  .right { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+  .tags { display: flex; gap: 8px; }
+  .tags span { font-weight: 700; font-size: 13px; letter-spacing: .12em; padding: 6px 10px; border: 1px solid rgba(255,214,170,.3); background: rgba(18,14,12,.75); color: #ffd166; }
+  .cta { font-weight: 700; font-size: 17px; letter-spacing: .12em; padding: 11px 18px; color: #1a0c04; background: linear-gradient(90deg, #ffd166, #ff7a1a); clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); }
+</style>
+</head>
+<body>
+<canvas id="c" width="1200" height="630"></canvas>
+<div id="shade"></div>
+<div id="brand">
+  <div>
+    <div class="logo">BEAST<b>WARS</b></div>
+    <div class="sub">LOW-POLY ANIMAL ARENA SHOOTER</div>
+  </div>
+  <div class="right">
+    <div class="tags"><span>FFA</span><span>TDM</span><span>CTF</span><span>1V1</span><span>ROCKET ARENA</span></div>
+    <div class="cta">PLAY FREE IN YOUR BROWSER</div>
+  </div>
+</div>
+<script type="module">
+// The social share image (og-image.jpg): three random beasts in a real
+// arena, their guns levelled at the camera, seen wide and from below.
+// Deterministic per seed: /ogshot.html?seed=7[&map=bsp:cpm22:all][&guns=rl,rg,sg]
+// [&brand=0]. window.shotReady is set once the frame is drawn; capture the
+// page at 1200x630 (see tools/ogshot.js).
+import * as THREE from 'three';
+import { loadClientMap } from './mapload.js';
+import { WorldView } from './render/world.js';
+import { updateMaterials } from './render/materials.js';
+import { makeComposer, padLights } from './warmup.js';
+import { CollisionWorld } from '/shared/collision.js';
+import { randomAppearance } from '/shared/appearance.js';
+import { AnimalModel } from './render/models.js';
+import { loadBeastMeshes } from './render/beastmesh.js';
+await loadBeastMeshes(); // (the sculpted parts: before any beast is built)
+
+const q = new URLSearchParams(location.search);
+const seed = Number(q.get('seed') || 1);
+// everything random on this page (appearance, idle fidgets) follows the seed
+let st = (seed * 2654435761) >>> 0 || 1;
+Math.random = () => {
+  st = (st + 0x6d2b79f5) >>> 0;
+  let t = st;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+if (q.get('brand') === '0') document.getElementById('brand').style.display = document.getElementById('shade').style.display = 'none';
+
+const MAPS = ['bsp:cpm22:all', 'bsp:beastwars1on1_1:all', 'bsp:beastwars1on1_2:all', 'bsp:beastwars1on1_3:all', 'bsp:beastwars1on1_4:all', 'bsp:beastwars1on1_5:all'];
+const GUNS = ['rl', 'rg', 'sg', 'pg', 'bfg', 'lg', 'gl', 'mg'];
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const mapId = q.get('map') || pick(MAPS);
+// baddies: scowling eyes (or a visor) unless ?angry=0
+const looks = [randomAppearance(), randomAppearance(), randomAppearance()];
+if (q.get('angry') !== '0') for (const l of looks) if (l.eyes !== 'visor') l.eyes = 'angry';
+const guns = q.get('guns')?.split(',') || (() => {
+  const pool = [...GUNS], out = [];
+  for (let i = 0; i < 3; i++) out.push(pool.splice(Math.floor(Math.random() * Math.min(pool.length, i ? pool.length : 5)), 1)[0]);
+  return out;
+})();
+
+const W = 1200, H = 630;
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = Number(q.get('exp') || 1.05);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const map = await loadClientMap(mapId);
+const world = map.world || new CollisionWorld(map.brushes);
+const ground = (x, y, top, bottom) => {
+  const tr = world.trace([x, y, top], [x, y, bottom]);
+  if (tr.startsolid) return NaN;
+  return tr.fraction < 1 ? tr.endpos[2] : null;
+};
+const scene = new THREE.Scene();
+const HFOV = Number(q.get('fov') || 108);
+const cam = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(HFOV) / 2) * H / W)), W / H, 2, 30000);
+cam.up.set(0, 0, 1);
+const view = new WorldView(scene, map);
+view.renderer = renderer;
+view.setItems(null);
+
+// ---- where to stand: a spawn with open, level floor in front of it
+const D = [Number(q.get('d') || 64), Number(q.get('d2') || 86)]; // centre beast, flank beasts
+const SIDE = Number(q.get('side') || 50);
+function floorAt(x, y, z) {
+  const tr = world.trace([x, y, z + 40], [x, y, z - 80], [-15, -15, 0], [15, 15, 0]);
+  return tr.startsolid || tr.fraction >= 1 ? null : tr.endpos[2];
+}
+function clear(a, b) { return world.trace(a, b, [-14, -14, -10], [14, 14, 10]).fraction >= 1; }
+function trySpot(o, yaw) {
+  const f0 = floorAt(o[0], o[1], o[2]);
+  if (f0 == null) return null;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const spots = [[D[0], 0], [D[1], SIDE], [D[1], -SIDE]].map(([d, l]) => [o[0] + c * d - s * l, o[1] + s * d + c * l]);
+  const feet = [];
+  for (const [x, y] of spots) {
+    const f = floorAt(x, y, f0);
+    if (f == null || Math.abs(f - f0) > 6) return null;
+    if (!clear([o[0], o[1], f0 + 30], [x, y, f + 30])) return null;
+    feet.push([x, y, f]);
+  }
+  // headroom over them and room behind them (the backdrop)
+  for (const [x, y, f] of feet) if (!clear([x, y, f + 30], [x, y, f + 70])) return null;
+  const tr = world.trace([o[0], o[1], f0 + 60], [o[0] + c * 1200, o[1] + s * 1200, f0 + 60]);
+  return { f0, feet, depth: tr.fraction * 1200 };
+}
+let setup = null;
+const camQ = q.get('cam')?.split(',').map(Number); // x,y,z(floor),yaw(deg)
+if (camQ) setup = { o: camQ.slice(0, 3), yaw: THREE.MathUtils.degToRad(camQ[3] || 0), ...trySpot(camQ.slice(0, 3), THREE.MathUtils.degToRad(camQ[3] || 0)) };
+else {
+  const cands = [];
+  for (const sp of map.spawns) {
+    for (let i = 0; i < 24; i++) {
+      const yaw = (i / 24) * Math.PI * 2;
+      const r = trySpot(sp.origin, yaw);
+      if (r && r.depth > 500) cands.push({ o: sp.origin, yaw, ...r });
+    }
+  }
+  if (!cands.length) throw new Error('no open spot on ' + mapId);
+  setup = pick(cands);
+}
+window.shotInfo = { seed, map: mapId, guns, cam: [...setup.o.map(Math.round), Math.round(THREE.MathUtils.radToDeg(setup.yaw))], heads: looks.map((l) => l.head) };
+
+const { f0, yaw } = setup;
+const eye = new THREE.Vector3(setup.o[0], setup.o[1], f0 + Number(q.get('eye') || 12));
+cam.position.copy(eye);
+const tilt = THREE.MathUtils.degToRad(Number(q.get('tilt') || 15)); // looking up at them
+cam.lookAt(eye.x + Math.cos(yaw) * Math.cos(tilt), eye.y + Math.sin(yaw) * Math.cos(tilt), eye.z + Math.sin(tilt));
+// no pickup floating in our face or in theirs
+for (const it of view.itemViews) {
+  const [x, y, z] = it.origin;
+  if (Math.hypot(x - eye.x, y - eye.y, z - eye.z) < 180) it.group.visible = false;
+}
+
+// ---- the beasts
+const beasts = looks.map((look, i) => {
+  const m = new AnimalModel(look);
+  m.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  m.setWeapon(guns[i]);
+  const [x, y, f] = setup.feet[i];
+  m.root.position.set(x, y, f + 24);
+  scene.add(m.root);
+  return { m, yaw: Math.atan2(eye.y - y, eye.x - x), pitch: 0 };
+});
+// a warm key light from behind the camera on their faces
+const key = new THREE.PointLight(0xffd2a0, Number(q.get('key') ?? 2.2), 420, 1);
+key.position.copy(eye).add(new THREE.Vector3(-Math.sin(yaw) * 30, Math.cos(yaw) * 30, 50));
+scene.add(key);
+padLights(scene);
+const composer = makeComposer(renderer, scene, cam);
+composer.setSize(W, H);
+composer.bloom.strength = 0.32;
+
+// settle the bodies and turn every gun on the camera: aim, measure where the
+// barrel points, correct, repeat
+const _m = new THREE.Vector3(), _f = new THREE.Vector3(), _q = new THREE.Quaternion();
+const dt = 1 / 60;
+let T = 0;
+function step() {
+  T += dt;
+  for (const b of beasts) {
+    b.m.root.rotation.set(0, 0, b.yaw);
+    b.m.setLight(map.lightGrid, 0);
+    b.m.update({ dt, speed: 0, forwardSpeed: 0, sideSpeed: 0, vz: 0, onGround: true, ducked: false, pitch: THREE.MathUtils.radToDeg(b.pitch), dead: false, deadTime: 0, firing: false, ground });
+  }
+}
+for (let it = 0; it < 40; it++) {
+  for (let k = 0; k < 12; k++) step();
+  for (const b of beasts) {
+    const w = b.m.weapon;
+    b.m.root.updateMatrixWorld(true);
+    w.userData.muzzle.getWorldPosition(_m);
+    _f.set(1, 0, 0).applyQuaternion(w.getWorldQuaternion(_q));
+    const to = eye.clone().sub(_m).normalize();
+    const dy = Math.atan2(to.y, to.x) - Math.atan2(_f.y, _f.x);
+    b.yaw += 0.6 * Math.atan2(Math.sin(dy), Math.cos(dy));
+    // Q3 pitch: positive looks down
+    b.pitch -= 0.6 * (Math.asin(THREE.MathUtils.clamp(to.z, -1, 1)) - Math.asin(THREE.MathUtils.clamp(_f.z, -1, 1)));
+    b.err = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(to.dot(_f), -1, 1)));
+  }
+}
+window.shotInfo.aimErr = beasts.map((b) => +b.err.toFixed(2));
+
+await document.fonts.ready;
+for (let i = 0; i < 6; i++) {
+  view.update(dt, cam.position);
+  updateMaterials(T + i * dt);
+  composer.render();
+  await new Promise(requestAnimationFrame);
+}
+window.shotReady = true;
+</script>
+</body>
+</html>

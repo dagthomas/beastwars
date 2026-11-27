@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Disallow: /bspdata/
+Sitemap: https://beastwars.dagthom.as/sitemap.xml

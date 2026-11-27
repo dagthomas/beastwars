@@ -1,0 +1,46 @@
+{
+  "$schema": "https://fallow.tools/schema.json",
+  "entry": [
+    "client/main.js",
+    "client/sw.js",
+    "client/ticker.worker.js",
+    "client/voice-capture.worklet.js",
+    "client/local/worker.js",
+    "client/render/bspderive.worker.js",
+    "server/room-worker.js",
+    "server/maplib-worker.js",
+    "tools/**/*.js",
+    "tools/**/*.mjs",
+    "scripts/*.js",
+    "test/*.test.js",
+    "client/style.css"
+  ],
+  "ignoreDependencies": [
+    "@fontsource/chakra-petch",
+    "@fontsource/russo-one",
+    "@fontsource/teko",
+    "meshoptimizer",
+    "playwright"
+  ],
+  "circularDependencies": {
+    "ignoreLazyImports": true
+  },
+  "ignoreExports": [
+    {
+      "file": "client/mouse/panel.js",
+      "exports": [
+        "openMousePanel",
+        "closeMousePanel"
+      ]
+    },
+    {
+      "file": "client/render/models.js",
+      "exports": [
+        "RIGID_JOINTS"
+      ]
+    }
+  ],
+  "usedClassMembers": [
+    "s_*"
+  ]
+}

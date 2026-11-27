@@ -1,0 +1,35 @@
+12/27/2003
+================================================================
+Title		: The Voices
+Filename	: ra3map19.pk3
+Author		: Dustin "Chunk" Wright
+Email Address	: chunken@pacbell.net
+home page	: http://www.planetquake.com/ra3mp
+		: http://www.overkillzone.com
+			 
+Description	: Multi Arena for Quake III Arena Rocket Arena 3 (3 rocket arena's, 1 pickup arena)
+
+Editor used     : Q3radiant 201
+
+================================================================
+Credits:   
+Textures and models from:
+Skyboxes from Simland http://planetquake.com/simland/
+Angel model by Tamara "Ophelia" Crossley < mreff@javanet.com >
+Flagbanner model by Ken (KaBal) Spicer < kabal@planetquake.com >
+
+Other credits:
+Id Software for creating Quake3
+David "CRT" Wright for making rocket arena
+All the homies that gave me input and actually did test the map
+
+================================================================
+
+
+* Legal Stuff *
+
+This level is (c) 2003 Dustin Wright.
+You are not to include or distribute this map in any sort of commercial product without 
+first obtaining permission from the author.  You may not mass distribute this level via any 
+non-electronic means, including but not limited to compact disks, and floppy disks without 
+first obtaining permission from the author.

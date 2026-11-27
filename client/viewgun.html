@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>View gun</title>
+<style>html, body { margin: 0; height: 100%; background: #3a342e; overflow: hidden; } canvas { display: block; width: 100%; height: 100%; }</style>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script type="module">
+// A tool page: the first-person gun as the game draws it (game.js: its own
+// scene and camera, the same lights, placement, turn and scale), against a
+// plain backdrop. ?weapon=rl &meshyguns=1 (the Meshy test models)
+import * as THREE from 'three';
+import { makeWeapon } from './render/weapons.js';
+import { loadBeastMeshes } from './render/beastmesh.js';
+
+const q = new URLSearchParams(location.search);
+await loadBeastMeshes();
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.setClearColor(0x3a342e);
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.5, 200);
+scene.add(new THREE.HemisphereLight(0xfff0e0, 0x404050, 2.2));
+const vl = new THREE.DirectionalLight(0xffffff, 1.6);
+vl.position.set(1, 2, 1);
+scene.add(vl);
+const holder = new THREE.Group();
+holder.position.set(7, -8.5, -17);
+scene.add(holder);
+const w = makeWeapon(q.get('weapon') || 'mg');
+w.rotation.y = Math.PI / 2; // weapon +x -> camera -z
+w.scale.setScalar(0.62);
+holder.add(w);
+renderer.render(scene, cam);
+window.ready = true;
+window.settle = () => { renderer.render(scene, cam); return true; };
+</script>
+</body>
+</html>
